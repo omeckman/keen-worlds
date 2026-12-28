@@ -23,6 +23,10 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include <stdbool.h>
 #include <stdint.h>
 
+// KEEN WORLDS: a fifth layer, above the one drawn over the foreground tiles
+// (Foray in the Forest has it; the games themselves use 0-3).
+#define RF_NUM_SPRITE_Z_LAYERS 5
+
 // Sprite Draw object
 typedef struct RF_SpriteDrawEntry
 {

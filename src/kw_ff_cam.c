@@ -8,6 +8,9 @@ these in this world.
 
 #include "kw_fitf.h"
 #include "kw_ff_keen.h"
+#ifdef WITH_RF_INTERP
+#include "rf_interp.h"
+#endif
 
 
 // Where objects are kept active around the screen (its CalcInactivate; the
@@ -377,6 +380,9 @@ void FF_WrapScroll(void)
 			// move screen:
 			//RF_Reposition(originxglobal+dx, originyglobal+dy);
 			RF_Reposition(rf_scrollXUnit+dx, rf_scrollYUnit+dy);
+#ifdef WITH_RF_INTERP
+			RFI_ShiftHistory(dx, dy); // KEEN WORLDS: keep the smooth scrolling going across the seam
+#endif
 			
 			FF_CalcInactivate();	// K1n9_Duk3 addition 2024-01-01
 

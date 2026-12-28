@@ -84,7 +84,7 @@ void CK_Fix_Startup(void)
 
 	// The command line wins over the config file.
 	if (ck_fixProfile < 0)
-		ck_fixProfile = CFG_GetConfigEnum("profile", ck_fixProfileStrings, CK_FIX_PROFILE_VANILLA);
+		ck_fixProfile = CFG_GetConfigEnum("profile", ck_fixProfileStrings, CK_FIX_PROFILE_ENHANCED); // KEEN WORLDS: enhanced by default
 
 	for (int i = 0; i < CK_FIX_COUNT; ++i)
 	{

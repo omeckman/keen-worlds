@@ -33,6 +33,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "ck_ep.h"
 #include "ck_play.h"
 #include "ck_fix.h"
+#include "kw_fitf.h" // FF_IsActive
 
 #include <stdbool.h>
 #include <stdio.h>
@@ -74,9 +75,6 @@ int rf_scrollXMaxUnit;
 int rf_scrollYMaxUnit;
 
 #define RF_MAX_SPRITETABLEENTRIES 60
-// KEEN WORLDS: a fifth layer, above the one drawn over the foreground tiles
-// (Foray in the Forest has it; the games themselves use 0-3).
-#define RF_NUM_SPRITE_Z_LAYERS 5
 
 // Rectangle of previous sprite position.
 typedef struct RF_SpriteEraser
@@ -1600,12 +1598,25 @@ void RF_AddSpriteDrawEx(RF_SpriteDrawEntry **drawEntry, int unitX, int unitY, in
 	// only knows about place and picture).
 	RF_SpriteDrawEntry *old = *drawEntry;
 	bool changed = old && (old->clipTop != clipTop || old->clipBottom != clipBottom || old->flipped != flipped);
+#ifdef WITH_RF_INTERP
+	// It is still the same sprite: keep where it was for the interpolation
+	// (not when it turns over, which changes how its place is given).
+	bool keepHistory = changed && old->flipped == flipped && old->zLayer == zLayer;
+	int prevUX = keepHistory ? old->prevUX : 0, prevUY = keepHistory ? old->prevUY : 0;
+#endif
 	if (changed)
 		RF_RemoveSpriteDraw(drawEntry);
 	RF_AddSpriteDraw(drawEntry, unitX, flipped ? unitY - ste.originY : unitY, chunk, allWhite, zLayer);
 	RF_SpriteDrawEntry *sde = *drawEntry;
 	if (!sde)
 		return;
+#ifdef WITH_RF_INTERP
+	if (keepHistory)
+	{
+		sde->prevUX = prevUX;
+		sde->prevUY = prevUY;
+	}
+#endif
 	sde->clipTop = clipTop;
 	sde->clipBottom = clipBottom;
 	sde->flipped = flipped;
@@ -1620,6 +1631,31 @@ void RF_AddSpriteDrawExUsing16BitOffset(int16_t *drawEntryOffset, int unitX, int
 	*drawEntryOffset = RF_ConvertSpriteArrayPtrTo16BitOffset(drawEntry);
 }
 
+#ifdef WITH_RF_INTERP
+// KEEN WORLDS: a view wider or taller than the screen has its own scorebox, in its own corner
+// (rf_interp.c). The screen is laid over the middle of that view, so it must not have one too: it
+// would sit in the picture, or leave a hole in the status window. Only the drawing changes.
+static bool rf_scoreBoxMoved;
+
+static void RFL_UpdateScoreBoxMoved(void)
+{
+	bool moved = rf_widePlay ? (RF_ViewWidth() > 320 || RF_ViewHeight() > 200) : RFI_WideSceneShown();
+	if (moved == rf_scoreBoxMoved)
+		return;
+	rf_scoreBoxMoved = moved;
+	RF_SpriteDrawEntry *sde = ck_scoreBoxObj ? ck_scoreBoxObj->sde : NULL;
+	if (!sde)
+		return;
+	if (moved)
+	{
+		for (int i = 0; i < VL_GetNumBuffers(); ++i)
+			RF_PlaceEraser(sde->x, sde->y, sde->sw, sde->sh, i);
+	}
+	else
+		sde->updateCount = VL_GetNumBuffers();
+}
+#endif
+
 void RFL_DrawSpriteList()
 {
 	for (int zLayer = 0; zLayer < RF_NUM_SPRITE_Z_LAYERS; ++zLayer)
@@ -1630,6 +1666,10 @@ void RFL_DrawSpriteList()
 
 		for (RF_SpriteDrawEntry *sde = rf_firstSpriteTableEntry[zLayer]; sde; sde = sde->next)
 		{
+#ifdef WITH_RF_INTERP
+			if (rf_scoreBoxMoved && ck_scoreBoxObj && sde == ck_scoreBoxObj->sde)
+				continue;
+#endif
 			int pixelX = sde->x - RF_UnitToTile(rf_scrollXUnit) * 16;
 			int pixelY = sde->y - RF_UnitToTile(rf_scrollYUnit) * 16;
 			int tileX1 = CK_Cross_max(RF_PixelToTile(pixelX), 0);
@@ -1726,6 +1766,10 @@ int rf_zoomLevel;
 static bool RFL_ZoomActive(void)
 {
 #ifdef WITH_RF_INTERP
+	// KEEN WORLDS: not in Foray in the Forest. It has its own camera, its levels
+	// can wrap around at their edges, and it decides itself where things are active.
+	if (FF_IsActive())
+		return false;
 	return rf_widePlay && rf_zoomLevel > 0 && rf_zoomLevel < RF_ZOOM_LEVELS && CK_FIX(Zoom);
 #else
 	return false;
@@ -1736,6 +1780,8 @@ int RF_ViewWidth(void)
 {
 	int w = 320;
 #ifdef WITH_RF_INTERP
+	if (FF_IsActive())
+		return w;
 	if (rf_widePlay && vl_displayGameW > 320 && CK_FIX(Widescreen))
 		w = vl_displayGameW;
 	/* a multiple of 4, rounded up: the extra width splits into even halves (the 2-px grid) */
@@ -1861,6 +1907,10 @@ int RF_DisplayTileAt(int tileX, int tileY, int plane)
 
 void RF_Refresh()
 {
+#ifdef WITH_RF_INTERP
+	RFI_WideSceneResume(); // KEEN WORLDS: back from a full-screen picture
+	RFL_UpdateScoreBoxMoved();
+#endif
 	RFL_UpdateXray(); // #104
 	RFL_AnimateTiles();
 

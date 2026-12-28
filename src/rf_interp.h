@@ -43,9 +43,12 @@ void RFI_SetMode(RFI_Mode mode); // runtime change (menu); Off disables
 bool RFI_DebugDeterministic(void);
 void RFI_NoteSprite(RF_SpriteDrawEntry *sde, int unitX, int unitY, bool fresh);
 void RFI_Reset(void); // keen456-decomp #76
+void RFI_ShiftHistory(int dx, int dy); // KEEN WORLDS: the scene jumped (wrap-around levels)
 void RFI_Frame(void);
 // keen456-omnispeak-fork #103: widescreen presents outside RFI_Frame (see rf_interp.c)
 bool RFI_PresentWideStill(void);
 void RFI_WideSceneEnd(void);
+void RFI_WideSceneResume(void); // KEEN WORLDS
+bool RFI_WideSceneShown(void);      // KEEN WORLDS: the last wide frame still surrounds the screen
 
 #endif

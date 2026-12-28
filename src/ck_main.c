@@ -665,7 +665,7 @@ int main(int argc, char *argv[])
 #ifdef WITH_RF_INTERP
 	// The 'interpolation' option picks the mode, and also enables or disables
 	// the 'interpolation' fix if set. Otherwise the profile decides.
-	RFI_Mode interpMode = (RFI_Mode)CFG_GetConfigEnum("interpolation", rfi_modeStrings, RFI_Mode_Off);
+	RFI_Mode interpMode = (RFI_Mode)CFG_GetConfigEnum("interpolation", rfi_modeStrings, RFI_Mode_Subpixel); // KEEN WORLDS: on by default
 	if (CFG_ConfigExists("interpolation"))
 		CK_Fix_SetOverride("interpolation", interpMode != RFI_Mode_Off);
 	// Screen filters, aspect ratio and pixel softness (keen456-omnispeak-fork #101)
@@ -673,11 +673,11 @@ int main(int argc, char *argv[])
 	VLF_SetPixels((VLF_Pixels)CFG_GetConfigEnum("pixels", vlf_pixelsStrings, VLF_Pixels_Crisp));
 	VLF_SetBrightness(CFG_GetConfigInt("filterbright2", VLF_Bright_Medium));
 	VLF_SetScanStyle(CFG_GetConfigInt("scanstyle", VLF_ScanStyle_Fine));
-	vl_aspectMode = CFG_GetConfigEnum("aspectMode", vl_aspectStrings, VL_Aspect_Auto);
+	vl_aspectMode = CFG_GetConfigEnum("aspectMode", vl_aspectStrings, VL_Aspect_16x9); // KEEN WORLDS: widescreen by default
 	// Zoom out level (keen456-omnispeak-fork #106); shown only with the 'zoom' fix
-	rf_zoomLevel = CFG_GetConfigInt("zoom", 1); // default: zoom out 1; a saved choice (even 0) is kept
+	rf_zoomLevel = CFG_GetConfigInt("zoom", 0); // KEEN WORLDS: not zoomed out by default
 	if (rf_zoomLevel < 0 || rf_zoomLevel >= RF_ZOOM_LEVELS)
-		rf_zoomLevel = 1;
+		rf_zoomLevel = 0;
 #endif
 	// Camera dead zone level (keen456-omnispeak-fork #108); used only with the 'camera-deadzone' fix
 	ck_cameraLevel = CFG_GetConfigInt("camera", 1);

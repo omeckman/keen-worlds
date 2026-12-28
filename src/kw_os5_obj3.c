@@ -36,11 +36,13 @@ extern int ck_ticsThisFrame;
 bool OSI_IsObjectOnscreen(CK_object *obj)
 {
 	int borderSize = CK_INT(OSI_MasterOnscreenBorder, 1);
-	return	((obj->clipRects.tileX2 >= RF_UnitToTile(rf_scrollXUnit) - borderSize) &&
-		(obj->clipRects.tileX1 <= RF_UnitToTile(rf_scrollXUnit) + RF_PixelToTile(320) + borderSize) &&
-		(obj->clipRects.tileY1 <= RF_UnitToTile(rf_scrollYUnit) + RF_PixelToTile(208) + borderSize) &&
-		(obj->clipRects.tileY2 >= RF_UnitToTile(rf_scrollYUnit) - borderSize));
-
+	int x0, x1, y0, y1; // KEEN WORLDS: what is on screen, in widescreen too
+	CK_ViewTilesX(&x0, &x1);
+	CK_ViewTilesY(&y0, &y1);
+	return	((obj->clipRects.tileX2 >= x0 - borderSize) &&
+		(obj->clipRects.tileX1 <= x1 + borderSize) &&
+		(obj->clipRects.tileY1 <= y1 + borderSize) &&
+		(obj->clipRects.tileY2 >= y0 - borderSize));
 }
 
 // Shikadi Mine Funcs

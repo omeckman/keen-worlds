@@ -53,10 +53,13 @@ void KD_FrameStart(void)
 static void KD_CalcInactivate(void)
 {
 	int limit = CK_INT(CK_activeLimit, 6);
-	ck_activeX0Tile = CK_Cross_max(RF_UnitToTile(rf_scrollXUnit) - limit, 0);
-	ck_activeX1Tile = CK_Cross_max(RF_UnitToTile(rf_scrollXUnit) + RF_PixelToTile(320) + limit, 0);
-	ck_activeY0Tile = CK_Cross_max(RF_UnitToTile(rf_scrollYUnit) - limit, 0);
-	ck_activeY1Tile = CK_Cross_max(RF_UnitToTile(rf_scrollYUnit) + RF_PixelToTile(208) + limit, 0);
+	int x0, x1, y0, y1; // the view: the camera's window, or more in widescreen or zoomed out
+	CK_ViewTilesX(&x0, &x1);
+	CK_ViewTilesY(&y0, &y1);
+	ck_activeX0Tile = CK_Cross_max(x0 - limit, 0);
+	ck_activeX1Tile = CK_Cross_max(x1 + limit, 0);
+	ck_activeY0Tile = CK_Cross_max(y0 - limit, 0);
+	ck_activeY1Tile = CK_Cross_max(y1 + limit, 0);
 }
 
 void KD_CentreCamera(CK_object *ob)

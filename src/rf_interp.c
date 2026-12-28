@@ -90,7 +90,6 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
  * which keeps the frame about the size of a 4x 320x200 one (480x300 -> 1440x900) */
 static int rfiScale = 4;
 #define S rfiScale
-#define RF_NUM_SPRITE_Z_LAYERS 4
 /* #103: frames are viewW game pixels wide (320, or wider in widescreen); buffers fit the widest.
  * #106: and viewH lines tall (200, or more zoomed out, at S = 3) */
 #define OUT_MAX_W (RF_ZOOM_MAX_W * 3 > VL_WIDE_MAX_W * 4 ? RF_ZOOM_MAX_W * 3 : VL_WIDE_MAX_W * 4)
@@ -138,6 +137,7 @@ static double smoothD[2], smoothV[2], smoothT[2], smoothTime;
 #define SMOOTH_PULL 0.100
 #define SMOOTH_MAX_DEV (6 * 16)
 static bool havePrev;
+static bool fullScene; /* KEEN WORLDS: a full-screen picture is up, not the game view */
 static const CK_action *lastKeenAct; /* #76: Keen's action at the previous sim frame */
 static uint8_t layerBack[LAYER_W * LAYER_H], layerFore[LAYER_W * LAYER_H];
 static uint8_t out8[OUT_MAX_W * OUT_MAX_H];
@@ -163,6 +163,8 @@ static int outH = 200 * 4, viewH = 200, viewOffY;
  * sbX0..sbX1/sbY0..sbY1 = the scorebox's rectangle in out8 (empty if none). */
 static bool wideValid;
 static int sbX0, sbX1, sbY0, sbY1;
+static uint8_t *hudBack; /* KEEN WORLDS: out8 there without the scorebox, row by row (OUT_W apart) */
+static int hudBackSize;
 const char *rfi_modeStrings[] = {"off", "grid", "pixel", "subpixel", NULL};
 
 /* stats */
@@ -340,6 +342,24 @@ void RFI_NoteSprite(RF_SpriteDrawEntry *sde, int unitX, int unitY, bool fresh)
 	}
 }
 
+/* KEEN WORLDS: the whole scene moved by (dx, dy) units between two sim frames: a level of Foray in
+ * the Forest that wraps around at its edges put the camera, Keen and his shots at the other end of
+ * the map. Move the interpolation history along, so nothing is seen of it. A sprite that did not
+ * come along is far from its history then and snaps (SNAP_UNITS). */
+void RFI_ShiftHistory(int dx, int dy)
+{
+	prevCamX += dx;
+	prevCamY += dy;
+	smoothD[0] += dx; smoothT[0] += dx;
+	smoothD[1] += dy; smoothT[1] += dy;
+	for (int z = 0; z < RF_NUM_SPRITE_Z_LAYERS; ++z)
+		for (RF_SpriteDrawEntry *sde = rf_firstSpriteTableEntry[z]; sde; sde = sde->next)
+		{
+			sde->prevUX += dx;
+			sde->prevUY += dy;
+		}
+}
+
 /* keen456-decomp #76: called when a new map/level is set up for rendering.
  * Drop the interpolation history so the next composed frame snaps the camera
  * and every sprite into place instead of interpolating across the level load. */
@@ -475,13 +495,15 @@ static void BlitSprite(RF_SpriteDrawEntry *sde, int ox, int oy)
 	if (!sh) return;
 	uint8_t *d = &sh->data[sh->sprShiftOffset[0]];
 	int w = sh->sprShiftByteWidths[0] * 8, h = ste.height, plane = (w / 8) * h;
-	for (int sy = 0; sy < h; ++sy)
+	/* KEEN WORLDS: rows left off at the top and bottom, or drawn upside down (RF_AddSpriteDrawEx) */
+	for (int sy = sde->clipTop; sy < h - sde->clipBottom; ++sy)
 	{
 		int y0 = oy + sy * S;
 		if (y0 + S <= 0 || y0 >= OUT_H) continue;
+		int from = sde->flipped ? h - 1 - sy : sy;
 		for (int sx = 0; sx < w; ++sx)
 		{
-			int off = (sy * w + sx) >> 3, bit = 1 << (7 - ((sy * w + sx) & 7));
+			int off = (from * w + sx) >> 3, bit = 1 << (7 - ((from * w + sx) & 7));
 			if (d[off] & bit) continue;
 			int x0 = ox + sx * S;
 			if (x0 + S <= 0 || x0 >= OUT_W) continue;
@@ -746,33 +768,60 @@ static void Compose(double alpha)
 	}
 	if (hud)
 	{
-		BlitSprite(hud, hudX, hudY);
 		VH_SpriteTableEntry ste = VH_GetSpriteTableEntry(hud->chunk - ca_gfxInfoE.offSprites);
 		sbX0 = hudX - 8 * S; sbX1 = hudX + (hud->sw + 8) * S;
-		sbY0 = hudY; sbY1 = hudY + ste.height * S;
+		sbY0 = CK_Cross_max(hudY, 0); sbY1 = CK_Cross_min(hudY + ste.height * S, OUT_H);
+		if (composeStill && sbY1 > sbY0)
+		{
+			/* KEEN WORLDS: OverlayVanilla tells by this what was drawn over the scorebox's corner */
+			int size = OUT_W * (sbY1 - sbY0);
+			if (size > hudBackSize)
+			{
+				free(hudBack);
+				hudBack = (uint8_t *)malloc(size);
+				hudBackSize = hudBack ? size : 0;
+			}
+			if (hudBack)
+				memcpy(hudBack, out8 + sbY0 * OUT_W, size);
+		}
+		BlitSprite(hud, hudX, hudY);
 	}
 }
 
 /* #103: copy the 320x200 vanilla screen (sx, sy = its view origin on the screen surface) into
  * out8 where the camera window lies, so anything drawn straight onto the screen (dialogs, the
- * status window) shows over the wide view. Where the scorebox is, in the wide view and in the
- * vanilla window, out8 is kept: the wide frame has moved the scorebox to its own corner. */
-static void OverlayVanilla(int sx, int sy)
+ * status window) shows over the wide view. The wide frame has moved the scorebox to its own corner:
+ * there out8 is kept, except (KEEN WORLDS) for what was drawn over that corner, which is known when
+ * the frame was composed just now (fresh). The vanilla screen itself has no scorebox while the view
+ * is wide (rf_scoreBoxMoved), so nothing is left out in the middle of a dialog. */
+static void OverlayVanilla(int sx, int sy, bool fresh)
 {
 	void *screen = vl_emuegavgaadapter.screen;
-	int vbX0 = sbX0 + viewOffX * S, vbX1 = sbX1 + viewOffX * S;
-	int vbY0 = sbY0 + viewOffY * S, vbY1 = sbY1 + viewOffY * S; /* #106: the window's own scorebox rows */
 	for (int y = 0; y < 200; ++y)
 	{
 		int oy = (viewOffY + y) * S;
 		if (oy < 0 || oy + S > OUT_H) continue;
-		bool sbRow = oy >= sbY0 && oy < sbY1, vbRow = oy >= vbY0 && oy < vbY1;
+		bool sbRow = oy >= sbY0 && oy < sbY1;
 		uint8_t *dst = out8 + oy * OUT_W;
+		int overX0 = 320, overX1 = -1; /* the columns drawn over the scorebox in this row */
+		if (sbRow && fresh && hudBack)
+		{
+			const uint8_t *back = hudBack + (oy - sbY0) * OUT_W;
+			for (int x = 0; x < 320; ++x)
+			{
+				int ox = (viewOffX + x) * S;
+				if (ox < 0 || ox + S > OUT_W || ox + S <= sbX0 || ox >= sbX1) continue;
+				if ((VL_SurfacePGet(screen, sx + x, sy + y) & 15) == (back[ox] & 15)) continue;
+				if (xrayFrame && outX[oy * OUT_W + ox]) continue;
+				if (overX0 > x) overX0 = x;
+				overX1 = x;
+			}
+		}
 		for (int x = 0; x < 320; ++x)
 		{
 			int ox = (viewOffX + x) * S;
 			if (ox < 0 || ox + S > OUT_W) continue;
-			if ((sbRow && ox + S > sbX0 && ox < sbX1) || (vbRow && ox + S > vbX0 && ox < vbX1)) continue;
+			if (sbRow && ox + S > sbX0 && ox < sbX1 && (x < overX0 || x > overX1)) continue;
 			uint8_t c = (uint8_t)(VL_SurfacePGet(screen, sx + x, sy + y) & 15);
 			if (xrayFrame && outX[oy * OUT_W + ox])
 			{
@@ -836,6 +885,19 @@ static void ExpandPalette(void)
 void RFI_WideSceneEnd(void)
 {
 	wideValid = false;
+	fullScene = true;
+}
+
+/* KEEN WORLDS: the game view is drawn again (RF_Refresh) */
+void RFI_WideSceneResume(void)
+{
+	fullScene = false;
+}
+
+/* KEEN WORLDS: the last wide frame is still what VL_Present shows around the screen */
+bool RFI_WideSceneShown(void)
+{
+	return wideValid && !fullScene;
 }
 
 /* #103: VL_Present during widescreen play (fades, dialogs, the Enter-key status window, and every
@@ -847,6 +909,11 @@ void RFI_WideSceneEnd(void)
 bool RFI_PresentWideStill(void)
 {
 	int sx, sy;
+	bool fresh = rf_widePlay;
+	/* KEEN WORLDS: its stories, flight chart and other full-screen pictures open in the middle of
+	 * play. They cleared the screen (VL_ClearScreen), so nothing of the level belongs beside them. */
+	if (fullScene)
+		return false;
 	if (rf_widePlay)
 	{
 		if (RF_ViewWidth() <= 320 && RF_ViewHeight() <= 200) /* #106: or zoomed out */
@@ -874,7 +941,7 @@ bool RFI_PresentWideStill(void)
 	}
 	else
 		return false;
-	OverlayVanilla(sx, sy);
+	OverlayVanilla(sx, sy, fresh);
 	ExpandPalette();
 	VL_PresentARGB(out32, OUT_W, OUT_H, NULL);
 #ifdef __EMSCRIPTEN__
