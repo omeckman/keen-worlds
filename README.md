@@ -136,7 +136,20 @@ Worlds.
 | `mods/suburb` | Earth | *Suburb Shenanigans* v1.2, by Bubbatom, Levellass and K1n9_Duk3 | Keen 5 |
 | `mods/fitf` | Gnosticus Pi | *Foray in the Forest* v2.0, by Nisaba and K1n9_Duk3 | Keen 5 |
 
-Where to find them:
+**All at once:** in a checkout of this repository,
+
+```sh
+python3 kwtools/kw_fetch_games.py FOLDER
+```
+
+downloads every free game (Keen 1 and 4, Keen Dreams and the fan games, about
+85 MB) and puts it where it belongs in the Keen Worlds folder `FOLDER`. It
+never overwrites a file and does not run anything it downloads. Keen 2, 3, 5
+and 6 are sold, so those files you copy yourself. Five fan games also need
+your own Keen 5 program: add `--keen5-exe KEEN5E.EXE`. Two epilogues need the
+program `7z`. What is missing is listed at the end.
+
+Where to find them one by one:
 
 Suburb currently needs its audited v1.2 data prepared with
 `kwtools/kw_suburb.py`; see `data/mods/suburb/README.txt`. The local port
@@ -287,7 +300,8 @@ make -C src
 ```
 
 The main program and native `keen-vorticons` arcade companion are written to `bin/`. Put the game files and the folders
-`megarocket`, `voice` and `mods` from a release (or from `data/`) next to it.
+`megarocket`, `voice` and `mods` from a release (or from `data/`) next to it;
+`python3 kwtools/kw_fetch_games.py bin` does that and fetches the free games.
 `kwtools/kw_package.sh` makes the release archives for Linux and Windows;
 its first lines say which build tools it needs. `doc/keen-worlds.md` describes
 how Keen Worlds works inside, and `README-OMNISPEAK` is Omnispeak's own
