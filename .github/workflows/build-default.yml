@@ -12,7 +12,7 @@ jobs:
     - name: Dependencies
       run: |
         sudo apt update
-        sudo apt install libsdl2-dev mingw-w64 libasound2-dev libieee1284-3-dev
+        sudo apt install libsdl2-dev mingw-w64 libasound2-dev libieee1284-3-dev libarchive-tools
         wget https://github.com/andrewwutw/build-djgpp/releases/download/v3.1/djgpp-linux64-gcc1020.tar.bz2
         sudo tar xf djgpp-linux64-gcc1020.tar.bz2 -C /usr/local
         wget -nc https://davidgow.net/stuff/csdpmi7b.zip
@@ -33,6 +33,11 @@ jobs:
       run: |
         make PLATFORM=dos
         cp ../csdpmi7b/bin/CWSDPMI.EXE ../bin-dos
+    - name: Add the start and download scripts
+      run: |
+        kwtools/kw_add_scripts.sh bin linux
+        kwtools/kw_add_scripts.sh bin-win32 windows
+        kwtools/kw_add_scripts.sh bin-win64 windows
     - name: Upload (Linux)
       uses: actions/upload-artifact@v4
       with:
@@ -48,3 +53,33 @@ jobs:
       with:
         name: MS-DOS Build
         path: bin-dos/
+
+  # A tag v* becomes a release with the same files.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+    - uses: actions/download-artifact@v4
+      with:
+        name: Linux Build
+        path: KeenWorlds-linux
+    - uses: actions/download-artifact@v4
+      with:
+        name: Windows Build
+        path: windows
+    - name: Release
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        chmod +x KeenWorlds-linux/*.sh KeenWorlds-linux/omnispeak KeenWorlds-linux/keen-*
+        mv windows/bin-win64 KeenWorlds-windows
+        mv windows/bin-win32 KeenWorlds-windows-32bit
+        tar -czf KeenWorlds-linux.tar.gz KeenWorlds-linux
+        zip -qr KeenWorlds-windows.zip KeenWorlds-windows
+        zip -qr KeenWorlds-windows-32bit.zip KeenWorlds-windows-32bit
+        gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "Keen Worlds $GITHUB_REF_NAME" \
+          --notes "Unpack, start GetGames (downloads the free games), then KeenWorlds. See README.txt." \
+          KeenWorlds-windows.zip KeenWorlds-windows-32bit.zip KeenWorlds-linux.tar.gz

@@ -70,7 +70,7 @@ def unpack(canmore, game, out):
         src = os.path.join(tmp, game['folder'])
         os.makedirs(out, exist_ok=True)
         for name in os.listdir(src):
-            shutil.copyfile(os.path.join(src, name), os.path.join(out, name))
+            shutil.copyfile(os.path.join(src, name), os.path.join(out, FILES.get(name, name)))
 
 
 def build(gid, canmore, aurora, keen4, mods):
@@ -84,7 +84,7 @@ def build(gid, canmore, aurora, keen4, mods):
         handled += places
         if setting:
             extra += ['# ' + what] + setting.split('\n')
-    convert(out, keen4, out, pat=PAT, files={k: v for k, v in FILES.items() if k != v}, extra=extra, handled=handled,
+    convert(out, keen4, out, pat=PAT, files={}, extra=extra, handled=handled,
             skip=('keen4.tli', 'ck4load.bin', 'audiohed.ck4', 'audiodct.ck4'),
             title=game['title'], tool='kwtools/kw_canmore_epilogues.py')
     buf = io.StringIO()
@@ -96,7 +96,7 @@ def build(gid, canmore, aurora, keen4, mods):
         f.write('\n# The sprite actions the patches change (the one Keen comes to see stands)\n' + '\n'.join(actions) + '\n')
     # (only what the game reads stays: not the DOS program and patcher)
     for name in ('KEEN4E.EXE', 'CK4PATCH.EXE', 'CK4LOAD.BIN', 'play.bat', 'SAINT.bat', 'PARTY.bat', 'CONFIG.CK4', 'CONFIG.BIN',
-                 'Keen4.tli', 'maphead.ck4', 'STORY.CK4'):
+                 'STORY.CK4'):
         if os.path.exists(os.path.join(out, name)) and name not in FILES.values():
             os.remove(os.path.join(out, name))
     print('%s: %d actions' % (gid, len(actions)))

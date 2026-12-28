@@ -20,6 +20,9 @@ Canmore's Redemption, Send in the Clorts, Suburb Shenanigans, The Alphamatic
 and Marooned on Mars - Galaxy. Name it with --keen5-exe, or have KEEN5.EXE or
 KEEN5E.EXE in PLAY_FOLDER. Two epilogues of Canmore's Redemption are in RAR
 archives and need the program 7z (package 7zip or p7zip-full).
+
+A release brings this along in its folder get-games, for Windows with Python
+and 7z: start it there with GetGames.cmd or get-games.sh.
 """
 import argparse
 import concurrent.futures
@@ -163,8 +166,18 @@ def find_file(folder, *names):
     return next((p for p in sorted(folder.iterdir()) if p.name.lower() in names), None) if folder.is_dir() else None
 
 
+def find_7z():
+    """The folder of 7z: a release for Windows has it, others use the installed one."""
+    installed = shutil.which('7z')
+    places = [REPO / '7zip', Path(installed).parent if installed else None]
+    places += [Path(os.environ[v]) / '7-Zip' for v in ('ProgramFiles', 'ProgramW6432') if v in os.environ]
+    return next((p for p in places if p and find_file(p, '7z', '7z.exe')), None)
+
+
 def add_own_files(play):
     data = REPO / 'data'
+    if not (data / 'mods').is_dir():
+        return  # in a release they are already in place
     for folder, target in (('keen4', ''), ('keen5', ''), ('keen6e14', ''), ('keen6e15', 'keen6-v1.5'),
                            ('megarocket', 'megarocket'), ('voice', 'voice')):
         add_files(data / folder, play / target)
@@ -173,7 +186,7 @@ def add_own_files(play):
             if folder.is_dir():
                 add_files(folder, play / group / folder.name)
     for name, target in (('MODS.txt', 'mods/README.txt'), ('ARCADE.txt', 'arcade/README.txt'),
-                         ('keenworlds.sh', 'keenworlds.sh')):
+                         ('KeenWorlds.cmd', 'KeenWorlds.cmd') if os.name == 'nt' else ('keenworlds.sh', 'keenworlds.sh')):
         if not (play / target).exists():
             shutil.copy(TOOLS / 'package' / name, play / target)
 
@@ -201,7 +214,10 @@ class Installer:
         return self.unpacked[name]
 
     def convert(self, tool, *arguments):
-        done = subprocess.run([sys.executable, '-B', str(TOOLS / tool), *map(str, arguments)],
+        environment = dict(os.environ, PYTHONUTF8='1')
+        if find_7z():
+            environment['PATH'] = str(find_7z()) + os.pathsep + environment.get('PATH', '')
+        done = subprocess.run([sys.executable, '-B', str(TOOLS / tool), *map(str, arguments)], env=environment,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd=self.work)
         if done.returncode:
             lines = done.stdout.decode(errors='replace').strip().splitlines() or ['no message']
@@ -209,7 +225,7 @@ class Installer:
 
     def keen5(self):
         if not self.keen5_exe:
-            raise Problem('needs your own Keen 5 program, see --keen5-exe')
+            raise Problem(f'needs your own Keen 5 program: copy KEEN5E.EXE (v1.4) to {self.play}')
         return self.keen5_exe
 
     def install(self, folder, source, programs=(), pick=None):
@@ -272,7 +288,7 @@ class Installer:
         return self.made('canmore')
 
     def epilogues(self):
-        if not shutil.which('7z'):
+        if not find_7z():
             raise Problem('needs the program 7z (package 7zip or p7zip-full)')
         self.convert('kw_canmore_epilogues.py', self.source('canmore'), self.source('aurora'), KEEN4, self.built)
         return self.made('saint', 'party')
@@ -322,7 +338,8 @@ FOLDERS = {'keen1': ['arcade/keen1'], 'keen4': [''], 'gold': ['mods/dreams-gold'
 
 
 def is_installed(play, name):
-    pictures = ('EGALATCH.CK1', 'EGAGRAPH.CK4', 'EGAGRAPH.CK5', 'EGAGRAPH.CK6', 'KDREAMS.EGA', 'KDGOLD.EGA')
+    pictures = ('EGALATCH.CK1', 'EGAGRAPH.CK4', 'EGAGRAPH.CK5', 'EGAGRAPH.CK6', 'EGAGRAPH.CKD', 'EGAGRAPH.CKS',
+                'KDREAMS.EGA', 'KDGOLD.EGA')
     return all(find_file(play / folder, *pictures) for folder in FOLDERS.get(name, ['mods/' + name]))
 
 

@@ -136,7 +136,11 @@ Worlds.
 | `mods/suburb` | Earth | *Suburb Shenanigans* v1.2, by Bubbatom, Levellass and K1n9_Duk3 | Keen 5 |
 | `mods/fitf` | Gnosticus Pi | *Foray in the Forest* v2.0, by Nisaba and K1n9_Duk3 | Keen 5 |
 
-**All at once:** in a checkout of this repository,
+**All at once:** the downloads built by this repository's CI (the "Windows Build"
+and "Linux Build" artifacts, and releases made from a `v*` tag) contain the
+programs and no games. Start `GetGames.cmd` (Windows, nothing to install) or
+`get-games.sh` (Linux) in them, then `KeenWorlds.cmd` or `keenworlds.sh`.
+In a checkout of this repository,
 
 ```sh
 python3 kwtools/kw_fetch_games.py FOLDER
