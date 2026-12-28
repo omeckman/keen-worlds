@@ -8,6 +8,9 @@
 #include "id_sd.h"
 #include "id_vl.h"
 #include "id_rf.h"
+#ifdef WITH_RF_INTERP
+#include "rf_interp.h"
+#endif
 #include "kw_music.h"
 #include "kw_skip.h"
 #include <stdio.h>
@@ -201,6 +204,18 @@ KW_ArcadeStatus KW_PlayDreamsGold(void)
  return KW_RunArcade(binary, args);
 }
 
+// Keen 1-3 move smoothly when Keen Worlds does (Options -> Smoothing): with
+// "subpixel" and "pixel", not with "grid" and "off", which show the originals'
+// own steps.
+static bool KW_ArcadeSmooth(void)
+{
+#ifdef WITH_RF_INTERP
+ return RFI_Enabled() && RFI_GetMode() != RFI_Mode_Grid;
+#else
+ return true;
+#endif
+}
+
 KW_ArcadeStatus KW_PlayArcade(int episode)
 {
  KW_ArcadeStatus status = KW_ArcadeCheck(episode);
@@ -212,10 +227,11 @@ KW_ArcadeStatus KW_PlayArcade(int episode)
  n = snprintf(saves, sizeof(saves), "%s/keen%d", root, episode);
  if (n < 0 || (size_t)n >= sizeof(saves) || !KW_ArcadeMkdir(saves)) return KW_ARCADE_FAILED;
  snprintf(start, sizeof(start), "-startkeen%d", episode);
- bool fullscreen=KW_ArcadeFullscreen();
+ bool fullscreen=KW_ArcadeFullscreen(), smooth=KW_ArcadeSmooth();
  const char *args[] = {binary, data, saves, start,
-  fullscreen ? "-fullscreen=true" : "-fullscreen=false", NULL};
- printf("Arcade: Keen %d launching %s\n",episode,fullscreen ? "fullscreen" : "windowed");fflush(stdout);
+  fullscreen ? "-fullscreen=true" : "-fullscreen=false",
+  smooth ? "-smoothmotion=true" : "-smoothmotion=false", NULL};
+ printf("Arcade: Keen %d launching %s, %s motion\n",episode,fullscreen ? "fullscreen" : "windowed",smooth ? "smooth" : "original");fflush(stdout);
  return KW_RunArcade(binary, args);
 }
 

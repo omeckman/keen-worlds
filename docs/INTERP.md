@@ -251,6 +251,12 @@ Recommendation: ship `sdl2` for release builds. It is the most portable path, an
 its SDL_Renderer picks GL, GLES, D3D or Metal itself. `sdl2gl` now works too, so
 the upstream Linux default is not a trap.
 
+## The arcade's Keen 1-3
+
+They are another engine in another program and have their own smooth motion,
+`third_party/chocolate-keen/src/render/smooth.c`. `KW_PlayArcade` turns it on
+(`-smoothmotion=true`) for the modes `pixel` and `subpixel`, otherwise off.
+
 ## Menu
 
 With `WITH_RF_INTERP`, Configure > Options has two extra items (keen456-decomp #97):

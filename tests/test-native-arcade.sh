@@ -17,7 +17,7 @@ for episode,size in enumerate([51190,58335,61599],1):
   (folder/f'{name}.CK{episode}').write_bytes(b'fixture')
 
 PY
-${CC:-cc} -std=gnu99 -O2 -DWITH_KEEN4 -DWITH_SDL -Isrc $(sdl2-config --cflags) \
+${CC:-cc} -std=gnu99 -O2 -DWITH_KEEN4 -DWITH_SDL -DWITH_RF_INTERP -Isrc $(sdl2-config --cflags) \
  tests/native-arcade.c src/kw_arcade.c $(sdl2-config --libs) -o "$work/arcade-test"
 ${CC:-cc} -std=c99 -O2 tests/arcade-companion.c -o "$work/keen-vorticons"
 SDL_VIDEODRIVER=dummy "$work/arcade-test" "$work/game data" "$work/user saves"

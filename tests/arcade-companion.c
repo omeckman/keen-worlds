@@ -5,8 +5,10 @@
 #include <stdlib.h>
 int main(int argc,char **argv) {
  const char *fullscreen=getenv("ARCADE_TEST_FULLSCREEN");assert(fullscreen);
- assert(argc==5);
+ const char *smooth=getenv("ARCADE_TEST_SMOOTH");assert(smooth);
+ assert(argc==6);
  assert(!strcmp(argv[4],fullscreen));
+ assert(!strcmp(argv[5],smooth));
  int n=argv[3][strlen(argv[3])-1]-'0';assert(n>=1 && n<=3);
  char suffix[32];snprintf(suffix,sizeof(suffix),"/keen%d",n);
  assert(!strcmp(argv[1]+strlen(argv[1])-strlen(suffix),suffix));

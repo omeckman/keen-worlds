@@ -5,6 +5,7 @@
 #include "core/globals.h"
 #include "engine/engine_timing.h"
 #include "platform/platform.h"
+#include "render/smooth.h"
 
 const uint32_t pitAltCounter = 0x2000;
 
@@ -118,7 +119,7 @@ void CVort_engine_doWaitInterval(void) {
      * Furthermore, an update is forced if there is an actual change to the
      * screen contents.
      */
-    if (engine_isFrameReadyToDisplay || ((uint32_t)(SDL_GetTicks() - engine_lastDisplayUpdateTime) >= 100)) {
+    if (engine_isFrameReadyToDisplay || CVort_smooth_wantsPresent() || ((uint32_t)(SDL_GetTicks() - engine_lastDisplayUpdateTime) >= 100)) {
         CVort_engine_updateActualDisplay();
         engine_lastDisplayUpdateTime = SDL_GetTicks();
     } else { // Maybe we have waited for (host, real) VSync anyway?
@@ -130,7 +131,7 @@ void CVort_engine_shortSleep(void) {
     /* As in CVort_engine_doWaitInterval, we update the screen if there are actual
      * changes or some time has passed.
      */
-    if (engine_isFrameReadyToDisplay || ((uint32_t)(SDL_GetTicks() - engine_lastDisplayUpdateTime) >= 100)) {
+    if (engine_isFrameReadyToDisplay || CVort_smooth_wantsPresent() || ((uint32_t)(SDL_GetTicks() - engine_lastDisplayUpdateTime) >= 100)) {
         //if ((int32_t)(SDL_GetTicks() - engine_lastDisplayUpdateTime) >= 100) {
         CVort_engine_updateActualDisplay();
         engine_lastDisplayUpdateTime = SDL_GetTicks();

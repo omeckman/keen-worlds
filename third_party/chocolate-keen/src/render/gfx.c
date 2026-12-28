@@ -8,6 +8,7 @@
 #include "episodes/episode3.h"
 #include "decompression/imageRLE.h"
 #include "third_party/cgenius/fileio/lz.h"
+#include "render/smooth.h"
 #include "../rsrc/chocolate-keen_icon.h"
 
 #ifdef _CHOCOLATE_KEEN_ENABLE_OPENGL_
@@ -781,6 +782,9 @@ void CVort_engine_updateActualDisplay(void) {
 #if SDL_VERSION_ATLEAST(2,0,0)
 		case OUTPUTSYS_TEXTURE:
 		{
+			if (CVort_smooth_present()) {
+				break;
+			}
 			SDL_RenderClear(engine_screen.sdl.renderer);
 			if (engine_screen.sdl.renderTexture) {
 				SDL_UpdateTexture(engine_screen.sdl.texture, NULL,
@@ -1317,6 +1321,7 @@ void privClearGLShaderResources(void) {
 
 void privDestroyWindowResources(void) {
 #if SDL_VERSION_ATLEAST(2,0,0)
+	CVort_smooth_freeTexture();
 	if (engine_screen.sdl.renderTexture) {
 		SDL_DestroyTexture(engine_screen.sdl.renderTexture);
 		engine_screen.sdl.renderTexture = NULL;
@@ -2913,6 +2918,14 @@ bool CVort_engine_preparegl() {
 }
 #endif
 
+bool CVort_engine_isOutputTexture(void) {
+#if SDL_VERSION_ATLEAST(2,0,0)
+	return engine_gfx_effective_arguments.outputSystem == OUTPUTSYS_TEXTURE;
+#else
+	return false;
+#endif
+}
+
 bool CVort_engine_isVerticalBlank()
 {
 	// Here we think of a refresh rate of 70Hz, and each frame is measured
@@ -3073,6 +3086,7 @@ uint16_t CVort_engine_drawSpriteAt(int32_t pos_x, int32_t pos_y, uint16_t frame)
 	uint16_t tileID;
 	int16_t tileType;
 
+	CVort_smooth_noteSprite(pos_x, pos_y, frame);
 	sdraw_xbyte = pos_x / 0x100 - ((scroll_x / 0x100)&0xFFF0);
 	sdraw_yrow  = pos_y / 0x100 - ((scroll_y / 0x100)&0xFFF0);
 
@@ -3140,6 +3154,7 @@ uint16_t CVort_engine_drawSpriteAt(int32_t pos_x, int32_t pos_y, uint16_t frame)
 	spritedraws[spritedraws_i].sprite_copy = sdraw_scopy;
 	spritedraws_c++;
 	spritedraws_i++;
+	CVort_smooth_noteSpriteListed();
 	return 1;
 }
 
@@ -3188,6 +3203,7 @@ uint16_t CVort_engine_drawTileAt(int32_t pos_x, int32_t pos_y, uint16_t tilenum)
 	tiledraws[tiledraws_i].tile_id = tilenum;
 	tiledraws_c++;
 	tiledraws_i++;
+	CVort_smooth_noteTile(8*sdraw_xbyte-32+((scroll_x>>8)&~15), sdraw_yrow-32+((scroll_y>>8)&~15), tilenum);
 	return 1;
 }
 
@@ -3209,6 +3225,7 @@ void CVort_engine_syncDrawing() {
 	bmpdraws_i = 0;
 	tiledraws_i = 0;
 	screentiles_i = 0;
+	CVort_smooth_startList();
 
         // Instead of a busy loop or even a similar loop that ends with a
         // potentially too long sleep, we use an AMORTIZED delay function.
@@ -3224,6 +3241,7 @@ void CVort_engine_syncDrawing() {
 			g_game.sprite_sync = 15;
 		ticks_sync = CVort_private_engine_getTicks();
 	}
+	CVort_smooth_noteSync();
 }
 
 void CVort_engine_drawScreen()
@@ -3269,6 +3287,7 @@ void CVort_engine_doDrawing()
 		//(*this.*draw_func)();
 
 	CVort_private_engine_setEgaMemStartLocAndPanning(engine_egaStart, pel_panning);
+	CVort_smooth_pictureDrawn();
 
 	//engine_screen.client.currPanning = pel_panning;
 

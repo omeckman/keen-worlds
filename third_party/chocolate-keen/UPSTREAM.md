@@ -16,7 +16,17 @@ Local integration changes:
 - Arcade exit goes straight back to the cabin without the DOS order/info
   screen. The native player's graphics fade out before shutdown.
 - Without an audio device the games run silently instead of refusing to start.
+- Smooth motion (`render/smooth.c`, setting `smoothmotion`, on by default). The
+  games draw about 24 pictures a second; in between, the camera and everything
+  that moves are shown on their way from one picture to the next, one game
+  picture late. The simulation is not touched. Each list is first redrawn at
+  the original positions and compared with the game's page: where they differ
+  (menus, texts, the title) the page is shown as it is. The idea follows
+  [Megarocket](https://github.com/CrossplayGaming/megarocket) by CrossplayGaming
+  (GPL v2 or later). `KEEN_SMOOTH_STATS=1` prints what it did at the end;
+  `tests/test-native-arcade-smooth.sh` checks it in all three games.
 
-Keen Worlds launches the native companion with an argument vector, suspends
+Keen Worlds launches the native companion with an argument vector (screen mode
+and smooth motion follow its own settings), suspends
 its own simulation, and restores the cabin when the child exits. The runtime
 has no access to Keen Worlds' game state or world completion records.

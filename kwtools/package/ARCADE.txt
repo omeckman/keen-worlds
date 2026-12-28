@@ -42,8 +42,9 @@ The originals open their own window. Exit to return to the cabinet and your
 unchanged cabin. Use its original controls (Arrows, Ctrl to jump, Alt to
 pogo, Ctrl+Alt to fire; F3 redefines the keys). F5 saves on the world map.
 Screen mode follows the visible Keen Worlds window, including desktop
-fullscreen shortcuts. Fullscreen stays fullscreen on return. In the Galaxy
-remake press Escape and choose Return to cabin, Save Game or Load Game.
+fullscreen shortcuts. Fullscreen stays fullscreen on return. The originals
+move smoothly when Configure, Options, Smoothing is subpixel or pixel. In the
+Galaxy remake press Escape and choose Return to cabin, Save Game or Load Game.
 
 Each game's saves, scores, controls and settings stay in its own folder
 under the Keen Worlds user path: arcade/keen1, arcade/keen2 or arcade/keen3.

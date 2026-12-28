@@ -146,6 +146,8 @@ bool CVort_engine_parseConfigLine(const char *line) {
 #endif
     if (CVort_engine_parseBool("vsync", &engine_arguments.vSync, line))
         return true;
+    if (CVort_engine_parseBool("smoothmotion", &engine_arguments.smoothMotion, line))
+        return true;
     if (CVort_engine_parseBool("bilinear", &engine_arguments.bilinearInterpolation, line))
         return true;
     if (CVort_engine_parseEnum("scaletype", &enumVal, scaleTypeCfgStrs, line)) {
@@ -269,6 +271,7 @@ void CVort_engine_saveConfigFile(void) {
     CVort_engine_writeSDLRendererDriver("renderer", engine_arguments.rendererDriverIndex, fp);
 #endif
     CVort_engine_writeBool("vsync", engine_arguments.vSync, fp);
+    CVort_engine_writeBool("smoothmotion", engine_arguments.smoothMotion, fp);
     CVort_engine_writeBool("bilinear", engine_arguments.bilinearInterpolation, fp);
     CVort_engine_writeEnum("scaletype", (int)engine_arguments.scaleType, scaleTypeCfgStrs, fp);
     CVort_engine_writeInt("scalefactor", engine_arguments.zoomLevel, fp);

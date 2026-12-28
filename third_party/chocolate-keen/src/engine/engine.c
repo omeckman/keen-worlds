@@ -7,6 +7,7 @@
 #include "../rsrc/chocolate-keen_vga_fonts.h"
 #include "core/globals.h"
 #include "platform/platform.h"
+#include "render/smooth.h"
 #include "episodes/episode1.h"
 #include "episodes/episode2.h"
 #include "episodes/episode3.h"
@@ -129,6 +130,7 @@ static bool process_engine_arguments(int argc, char **argv) {
 
     engine_arguments.bilinearInterpolation = true;
     engine_arguments.vSync = true;
+    engine_arguments.smoothMotion = true;
 
 #if (defined _CHOCOLATE_KEEN_ENABLE_OPENGL_) || SDL_VERSION_ATLEAST(2,0,0)
     engine_arguments.offScreenRendering = true;
@@ -492,6 +494,7 @@ void CVort_engine_shutdown() {
     //	SDL_FreeSurface(engine_egapages[0]);
     //	SDL_FreeSurface(engine_egapages[1]);
     CVort_engine_saveConfigFile();
+    CVort_smooth_printStats();
     CVort_engine_shutdownSDL();
 }
 

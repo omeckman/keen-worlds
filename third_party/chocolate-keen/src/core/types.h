@@ -139,6 +139,7 @@ typedef struct {
     bool isFullscreen, disableSoundSystem;
     int sndSampleRate;
     bool bilinearInterpolation, vSync;
+    bool smoothMotion; // Keen Worlds: see render/smooth.h
 #ifdef _CHOCOLATE_KEEN_HAVE_OPENGL_2_0_ANY_
     bool gpuPaletteCycling;
 #endif

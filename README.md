@@ -249,7 +249,9 @@ the DOS information screen; their exit prompt names the arcade. Falling
 asleep and waking in Keen Dreams use a slower fade and a pause in darkness.
 
 All arcade games follow the visible Keen Worlds window's screen mode,
-including fullscreen set with a desktop shortcut.
+including fullscreen set with a desktop shortcut. Keen 1, 2 and 3 also move
+smoothly when **Smoothing** is on *subpixel* or *pixel*; the games themselves
+run exactly as before.
 
 ## Known gaps
 
@@ -300,6 +302,9 @@ README, with all its command-line options.
 - **Omnispeak** is by David Gow and contributors; see `AUTHORS`.
 - **Smooth scrolling, widescreen, zoom and the screen filters** come from
   awkto's Omnispeak fork, keen456-omnispeak-fork.
+- **Smooth motion in Keen 1, 2 and 3** follows the idea of
+  [Megarocket](https://github.com/CrossplayGaming/megarocket) by
+  CrossplayGaming.
 - **Keen Worlds** was linked together by GriNoir.
 
 The program is free software under the **GNU General Public License,

@@ -12,6 +12,7 @@
 #include "core/globals.h"
 #include "input/actions.h"
 #include "platform/platform.h"
+#include "render/smooth.h"
 #include "episodes/episode1.h"
 #include "episodes/episode2.h"
 #include "episodes/episode3.h"
@@ -239,6 +240,7 @@ int16_t CVort_add_sprite() {
     if (spriteNum >= g_entities.num_sprites)
         g_entities.num_sprites++;
     memset(&g_entities.sprites[spriteNum], 0, sizeof (g_entities.sprites[spriteNum]));
+    CVort_smooth_newObject(spriteNum);
     g_entities.sprites[spriteNum].think = &CVort_default_think;
     g_entities.sprites[spriteNum].contact = &CVort_default_contact;
     g_entities.sprites[spriteNum].active = 1;
@@ -767,14 +769,17 @@ static void level_draw_sprites(void) {
     int16_t sprite_counter;
     // Remember to draw g_entities.sprites; Here, we scan in REVERSED order.
     for (sprite_counter = g_entities.num_sprites - 1; sprite_counter >= 0; sprite_counter--)
-        if (g_entities.sprites[sprite_counter].type_ && g_entities.sprites[sprite_counter].active)
+        if (g_entities.sprites[sprite_counter].type_ && g_entities.sprites[sprite_counter].active) {
+            CVort_smooth_setOwner(sprite_counter, 0, 0);
             CVort_engine_drawSpriteAt(g_entities.sprites[sprite_counter].pos_x, g_entities.sprites[sprite_counter].pos_y, g_entities.sprites[sprite_counter].frame);
+        }
 }
 
 #if CHOCOLATE_KEEN_IS_EPISODE3_ENABLED
 static void level_draw_invincibility(void) {
     if (engine_gameVersion == GAMEVER_KEEN3) {
         if (g_game.keen_invincible || g_game.god_mode) {
+            CVort_smooth_setOwner(0, -0x800, -0x800);
             if (g_game.keen_invincible > 250) {
                 CVort_engine_drawSpriteAt(g_entities.sprites[0].pos_x - 0x800, g_entities.sprites[0].pos_y - 0x800, ((CVort_ptr_engine_getTicks() >> 4) & 1) + 0x3D);
             } else if ((CVort_ptr_engine_getTicks() >> 4) & 1) {

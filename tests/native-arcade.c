@@ -1,6 +1,8 @@
 // Exercise the real native-process bridge, using isolated game fixtures.
 #include "kw_arcade.h"
 #include "id_fs.h"
+#include "id_rf.h"
+#include "rf_interp.h"
 #include <SDL.h>
 #include <assert.h>
 #include <stdio.h>
@@ -8,6 +10,9 @@
 #include <stdlib.h>
 const char *fs_keenPath, *fs_userPath;
 bool vl_isFullScreen;
+static RFI_Mode smoothing;
+bool RFI_Enabled(void) { return smoothing!=RFI_Mode_Off; }
+RFI_Mode RFI_GetMode(void) { return smoothing; }
 static int stopped, cleared;
 static int fadedOut, fadedIn, refreshed;
 void VL_FadeToBlack(void) { ++fadedOut; }
@@ -33,6 +38,7 @@ int main(int argc, char **argv)
  assert(argc==3); fs_keenPath=argv[1]; fs_userPath=argv[2];
  assert(KW_ArcadeCheck(0)==KW_ARCADE_NO_ENGINE);
  assert(KW_ArcadeCheck(4)==KW_ARCADE_NO_ENGINE);
+ assert(!SDL_setenv("ARCADE_TEST_SMOOTH","-smoothmotion=false",1));
  for (int fullscreen=0;fullscreen<=1;++fullscreen) {
   vl_isFullScreen=fullscreen;
   assert(!SDL_setenv("ARCADE_TEST_FULLSCREEN", fullscreen ? "-fullscreen=true" : "-fullscreen=false", 1));
@@ -65,6 +71,14 @@ int main(int argc, char **argv)
    assert(SDL_GetWindowFlags(testWindow)&SDL_WINDOW_FULLSCREEN);
   }
  }
+ // Keen 1-3 follow Keen Worlds' own smoothing: only the modes that
+ // interpolate motion make the companion do so.
+ static const RFI_Mode modes[]={RFI_Mode_Off,RFI_Mode_Grid,RFI_Mode_Pixel,RFI_Mode_Subpixel};
+ for (int i=0;i<4;++i) {
+  smoothing=modes[i];
+  assert(!SDL_setenv("ARCADE_TEST_SMOOTH",i>=2 ? "-smoothmotion=true" : "-smoothmotion=false",1));
+  assert(KW_PlayArcade(1)==KW_ARCADE_READY);
+ }
  // The desktop can also make a game windowed while its saved option is
  // still fullscreen. The visible window determines the child mode.
  assert(!SDL_SetWindowFullscreen(testWindow,0));
@@ -74,8 +88,8 @@ int main(int argc, char **argv)
  assert(KW_PlayArcade(1)==KW_ARCADE_READY);
  assert(vl_isFullScreen && !(SDL_GetWindowFlags(testWindow)&SDL_WINDOW_FULLSCREEN));
  SDL_DestroyWindow(testWindow);testWindow=NULL;SDL_Quit();
- assert(stopped==9 && cleared==18);
- assert(fadedOut==9 && fadedIn==9 && refreshed==18);
+ assert(stopped==13 && cleared==26);
+ assert(fadedOut==13 && fadedIn==13 && refreshed==26);
  char path[2048]; snprintf(path,sizeof(path),"%s/arcade/keen1/SOUNDS.CK1",fs_keenPath);
  assert(!remove(path));
  assert(KW_ArcadeCheck(1)==KW_ARCADE_NO_DATA);
@@ -85,7 +99,7 @@ int main(int argc, char **argv)
  assert(KW_PlayArcade(1)==KW_ARCADE_WRONG_VERSION);
  snprintf(path,sizeof(path),"%s/arcade/keen2/EGAHEAD.CK2",fs_keenPath);assert(!remove(path));
  assert(KW_ArcadeCheck(2)==KW_ARCADE_NO_DATA);
- assert(stopped==9 && cleared==18);
- puts("PASS: arcade launch/return, saved and actual fullscreen, desktop fullscreen geometry, separate saves, input cleanup and missing/version checks");
+ assert(stopped==13 && cleared==26);
+ puts("PASS: arcade launch/return, smoothing option, saved and actual fullscreen, desktop fullscreen geometry, separate saves, input cleanup and missing/version checks");
  return 0;
 }

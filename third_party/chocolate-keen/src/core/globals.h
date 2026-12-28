@@ -129,6 +129,7 @@ typedef struct {
     extern uint32_t (*CVort_ptr_engine_getTicksSync)();
 
     int64_t CVort_engine_convertMomentFromGameTicksToMicroSec(uint32_t momentInGameTicks);
+    bool CVort_engine_isOutputTexture(void);
 
     /* An amortized delay function, which also updates input status and
      * display contents in the background. In practice, the display
