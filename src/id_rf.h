@@ -38,6 +38,9 @@ typedef struct RF_SpriteDrawEntry
 	// down (RF_AddSpriteDrawEx); all 0 for an ordinary sprite.
 	int clipTop, clipBottom;
 	bool flipped;
+#ifdef WITH_RF_INTERP
+	int curUX, curUY, prevUX, prevUY; // Unquantised object position (units), this and last sim frame
+#endif
 	struct RF_SpriteDrawEntry **prevNextPtr; // Pointer to the previous entry's 'next' pointer.
 	struct RF_SpriteDrawEntry *next;
 } RF_SpriteDrawEntry;
@@ -96,6 +99,7 @@ void RF_RenderTile16(int x, int y, int tile);
 void RF_RenderTile16m(int x, int y, int tile);
 void RF_ForceRefresh(void);
 int RF_NumSpriteDraws(void); // KEEN WORLDS
+void RF_ClockDiscontinuity(void);
 void RF_ReplaceTileBlock(int srcx, int srcy, int destx, int desty, int width, int height);
 void RF_ReplaceTiles(uint16_t *tilePtr, int plane, int dstX, int dstY, int width, int height);
 void RF_Reposition(int scrollXunit, int scrollYunit);
@@ -108,6 +112,26 @@ void RF_AddSpriteDrawExUsing16BitOffset(int16_t *drawEntryOffset, int unitX, int
 void RF_RemoveSpriteDrawUsing16BitOffset(int16_t *drawEntryOffset);
 void RF_AddSpriteDrawUsing16BitOffset(int16_t *drawEntryOffset, int unitX, int unitY, int chunk, bool allWhite, int zLayer);
 void RF_Refresh();
+/* keen456-omnispeak-fork #103: widescreen. */
+extern bool rf_widePlay;      // set by CK_PlayLoop while a level or the map is being played
+int RF_ViewWidth(void);       // pixels the game view spans: 320, or wider with the widescreen fix
+/* keen456-omnispeak-fork #106: zoom out (0 = vanilla view, 1 = 1.25x, 2 = 1.5x both ways) */
+#define RF_ZOOM_LEVELS 3
+#define RF_ZOOM_MAX_W 840            // VL_WIDE_MAX_W (560) at zoom level 2
+#define RF_ZOOM_MAX_H 300
+extern int rf_zoomLevel;             // the wanted level; only shown with the 'zoom' fix active
+int RF_ViewHeight(void);             // lines the game view spans: 200, or more when zoomed out
+int RF_WideViewTop(int camYUnit, int viewHPx, int bandCamYUnit, int *bandTUnit, int *bandBUnit);
+int RF_WideViewLeft(int camXUnit, int viewWPx, int bandCamXUnit, int *bandLUnit, int *bandRUnit);
+int RF_ClampViewTop(int camYUnit, int bandCamYUnit); // presentation: keep a displayed camera inside the scroll blocks
+int RF_DisplayTileAt(int tileX, int tileY, int plane); // presentation: animated frame even outside the port
+/* keen456-omnispeak-fork #104: X-ray, display only (the 'xray' fix, off in demos and dumps). */
+extern bool rf_xrayAllowToggle; // /XRAY given: F10+H toggles without debug mode
+bool RF_XrayOn(void);          // what the current frame is drawn with
+bool RF_IsXrayTile(int tile);  // fore tile drawn over sprites with no collision: a hidden passage
+int RF_XrayTint(int colour);   // the cyan shade the 16-colour path tints an X-ray pixel with
+void RF_SetXray(bool on);      // main thread; takes effect at the next RF_Refresh
+void RF_ToggleXray(void);      // any thread (touch button); applied at the next RF_Refresh
 /*** Used for dumper (and, partially, for saved games compatibility) ***/
 // KEEN WORLDS: draw a sprite straight after another of its layer
 void RF_PlaceSpriteDrawAfter(RF_SpriteDrawEntry *entry, RF_SpriteDrawEntry *after);

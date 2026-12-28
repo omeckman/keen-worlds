@@ -26,6 +26,7 @@ This Makefile supports the following options:
                   win64   = MinGW cross-build for 64-bit Windows
                   dos     = DJGPP cross-build for DOS (with DOS Extender)
                   gcw0    = OpenDingux cross-build for GCW Zero
+                  emscripten = WebAssembly (emcc, SDL2 port, asyncify)
 
   RENDERER      the type of video output API (not available for PLATFORM=dos)
 		  sdl1    = SDL 1.2 (deprecated; no win64 support)
@@ -159,6 +160,15 @@ ifeq ($(PLATFORM), gcw0)
         CXXFLAGS += -DO_PATH=010000000
 endif
 
+ifeq ($(PLATFORM), emscripten)
+	# WebAssembly via Emscripten (see ../tools/build-wasm.sh); needs emcc on PATH.
+	OUTDIR_SUFFIX := -wasm
+	EXE_EXT = .js
+	DEFAULT_RENDERER = sdl2
+	DEFAULT_BUILDASCPP = 0
+	COMPILER = emcc
+endif
+
 ifeq ($(OUTDIR_SUFFIX),INVALID)
 	DUMMY := $(error No valid platform selected)
 endif
@@ -203,7 +213,7 @@ IDOBJECTS = ck_quit.o id_mm.o id_fs.o id_ca.o id_cfg.o id_in.o id_rf.o id_sd.o i
 CK4OBJECTS = ck4_map.o ck4_obj1.o ck4_obj2.o ck4_obj3.o ck4_misc.o
 CK5OBJECTS = ck5_map.o ck5_obj1.o ck5_obj2.o ck5_obj3.o ck5_misc.o
 CK6OBJECTS = ck6_map.o ck6_obj1.o ck6_obj2.o ck6_obj3.o ck6_misc.o
-CKOBJECTS = ck_act.o ck_inter.o ck_keen.o ck_obj.o ck_map.o ck_phys.o ck_game.o ck_play.o ck_misc.o ck_main.o ck_text.o ck_cross.o icon.o kw_world.o kw_arcade.o kw_mars.o kw_alphamatic.o kw_alphamatic_opening.o kw_story_scenes.o kw_suburb.o kw_rtts.o kw_watch.o kw_card.o kw_habitat.o kw_music.o kw_skip.o kw_art.o kw_keen9.o kw_ocflore.o kw_canmore.o kw_revival.o kw_tfos.o kw_arealm.o kw_ar_act1.o kw_ar_act2.o kw_ar_act3.o kw_fitf.o kw_ff_act.o kw_ff_map.o kw_ff_keen.o kw_ff_cam.o kw_ff_state.o kw_ff_dialog.o kw_ff_phys.o kw_ff_scan.o kw_dreams.o kw_kd_convert.o kw_vorbis.o kw_kd_keen.o kw_kd_act1.o kw_kd_act2.o kw_osi.o kw_os5_map.o kw_os5_misc.o kw_os5_obj1.o kw_os5_obj2.o kw_os5_obj3.o kw_os5_obj4.o
+CKOBJECTS = ck_act.o ck_fix.o ck_inter.o ck_keen.o ck_obj.o ck_map.o ck_phys.o ck_game.o ck_play.o ck_misc.o ck_main.o ck_text.o ck_cross.o icon.o kw_world.o kw_arcade.o kw_mars.o kw_alphamatic.o kw_alphamatic_opening.o kw_story_scenes.o kw_suburb.o kw_rtts.o kw_watch.o kw_card.o kw_habitat.o kw_music.o kw_skip.o kw_art.o kw_keen9.o kw_ocflore.o kw_canmore.o kw_revival.o kw_tfos.o kw_arealm.o kw_ar_act1.o kw_ar_act2.o kw_ar_act3.o kw_fitf.o kw_ff_act.o kw_ff_map.o kw_ff_keen.o kw_ff_cam.o kw_ff_state.o kw_ff_dialog.o kw_ff_phys.o kw_ff_scan.o kw_dreams.o kw_kd_convert.o kw_vorbis.o kw_kd_keen.o kw_kd_act1.o kw_kd_act2.o kw_osi.o kw_os5_map.o kw_os5_misc.o kw_os5_obj1.o kw_os5_obj2.o kw_os5_obj3.o kw_os5_obj4.o
 OPLOBJECTS = opl/dbopl.o opl/nuked_opl3.o
 
 # data files
@@ -310,6 +320,16 @@ ifneq (,$(findstring sdl,$(RENDERER)))
 	SDL_LIBS = `$(SDL_CONFIG) $(SDL_LIB_QUERY)`
 endif
 
+# Emscripten: SDL2 comes from the emscripten port, not sdl2-config
+ifeq ($(PLATFORM), emscripten)
+	SDL_CFLAGS = -sUSE_SDL=2 -DWITH_SDL
+	CXXFLAGS += -msimd128 # screen filter loops (id_vl_filter.c) auto-vectorise
+	SDL_LIBS = -sUSE_SDL=2
+	SDL_CONFIG =
+	LDFLAGS += -sASYNCIFY -sASYNCIFY_STACK_SIZE=262144 -sALLOW_MEMORY_GROWTH -sINITIAL_MEMORY=64MB \
+		-sEXPORTED_RUNTIME_METHODS=FS,IDBFS,ENV -sFORCE_FILESYSTEM -lidbfs.js
+endif
+
 # set Windows-specific parameters
 ifneq (,$(findstring win,$(PLATFORM)))
 	ifeq ($(WITH_KEEN4),1)
@@ -350,16 +370,18 @@ ifeq ($(RENDERER), sdl1)
 endif
 
 ifeq ($(RENDERER), sdl2)
-	RENDER_OBJS = id_vl_sdl2.o id_sd_sdl.o id_in_sdl.o
+	RENDER_OBJS = id_vl_sdl2.o id_sd_sdl.o id_in_sdl.o rf_interp.o id_vl_filter.o
+	CXXFLAGS += -DWITH_RF_INTERP
 endif
 
 ifeq ($(RENDERER), sdl2sw)
-	RENDER_OBJS = id_vl_sdl2.o id_sd_sdl.o id_in_sdl.o
-	CXXFLAGS += -DVL_SDL2_REQUEST_SOFTWARE
+	RENDER_OBJS = id_vl_sdl2.o id_sd_sdl.o id_in_sdl.o rf_interp.o id_vl_filter.o
+	CXXFLAGS += -DVL_SDL2_REQUEST_SOFTWARE -DWITH_RF_INTERP
 endif
 
 ifeq ($(RENDERER), sdl2gl)
-	RENDER_OBJS = id_vl_sdl2gl.o id_sd_sdl.o id_in_sdl.o
+	RENDER_OBJS = id_vl_sdl2gl.o id_sd_sdl.o id_in_sdl.o rf_interp.o id_vl_filter.o
+	CXXFLAGS += -DWITH_RF_INTERP
 	LIBS += $(LIBGL)
 endif
 

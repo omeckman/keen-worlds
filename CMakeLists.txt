@@ -64,6 +64,8 @@ if(RENDERER STREQUAL "sdl2")
 		src/id_in_sdl.c
 		src/id_sd_sdl.c
 		src/id_vl_sdl2.c
+		src/rf_interp.c
+		src/id_vl_filter.c
 	)
 	set(OMNISPEAK_PLATFORM_LIBRARIES
 		${SDL2_LIBRARIES}
@@ -71,7 +73,7 @@ if(RENDERER STREQUAL "sdl2")
 	include_directories(
 		${SDL2_INCLUDE_DIRS}
 	)
-	add_definitions(-DWITH_SDL)
+	add_definitions(-DWITH_SDL -DWITH_RF_INTERP)
 elseif(RENDERER STREQUAL "sdl2vk")
 	message(STATUS "Using SDL 2.0 + Vulkan renderer backend")
 	find_package(SDL2 CONFIG)
@@ -115,6 +117,8 @@ elseif(RENDERER STREQUAL "sdl2gl")
 		src/id_in_sdl.c
 		src/id_sd_sdl.c
 		src/id_vl_sdl2gl.c
+		src/rf_interp.c
+		src/id_vl_filter.c
 	)
 	if(APPLE)
 		set(OMNISPEAK_PLATFORM_LIBRARIES
@@ -138,7 +142,7 @@ elseif(RENDERER STREQUAL "sdl2gl")
 	include_directories(
 		${SDL2_INCLUDE_DIRS}
 	)
-	add_definitions(-DWITH_SDL)
+	add_definitions(-DWITH_SDL -DWITH_RF_INTERP)
 elseif(RENDERER STREQUAL "dos")
 	message(STATUS "Using DOS/EGA renderer backend")
 	set(OMNISPEAK_PLATFORM_SRCS
@@ -350,6 +354,8 @@ set(OMNISPEAK_CK_SRCS
 	src/ck_cross.h
 	src/ck_def.h
 	src/ck_ep.h
+	src/ck_fix.c
+	src/ck_fix.h
 	src/ck_game.c
 	src/ck_game.h
 	src/ck_inter.c

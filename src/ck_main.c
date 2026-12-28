@@ -28,6 +28,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "ck_act.h"
 #include "ck_cross.h"
 #include "ck_def.h"
+#include "ck_fix.h"
 #include "ck_game.h"
 #include "ck_play.h"
 #include "ck_text.h"
@@ -41,6 +42,10 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "kw_watch.h"
 
 void FF_ChooseGraphics(void); // KEEN WORLDS (kw_fitf.c)
+#ifdef WITH_RF_INTERP
+#include "rf_interp.h"
+#include "id_vl_filter.h"
+#endif
 #ifdef WITH_KEEN4
 #include "ck4_ep.h"
 #endif
@@ -97,6 +102,21 @@ void CK_MeasureMultiline(const char *str, uint16_t *w, uint16_t *h)
 		}
 	}
 }
+
+#ifdef __EMSCRIPTEN__
+/* Browser: the page is closed instead of the game quitting, so CK_ShutdownID
+ * (the only place CONFIG.EXT and OMNISPK.CFG are written) never runs. The page
+ * sets Module.saveReq; CK_Cross_Yield polls it and calls this from the game's
+ * own (asyncify) context, never from a JS callback while the game is suspended. */
+void Web_SaveConfig(void)
+{
+	extern bool cfg_started;
+	if (!cfg_started)
+		return;
+	US_Shutdown(); /* writes CONFIG.EXT if US is up */
+	CFG_SaveConfig("OMNISPK.CFG");
+}
+#endif
 
 /*
  * Shutdown all of the 'ID Engine' components
@@ -544,6 +564,8 @@ extern bool ck6_creatureQuestionDone;
 
 const char *ck_episodeFile = NULL;
 
+static int ck_pogoHoldCli = -1; // /POGOHOLD, overrides the config
+
 int main(int argc, char *argv[])
 {
 	// Send the cmd-line args to the User Manager.
@@ -634,8 +656,33 @@ int main(int argc, char *argv[])
 	bool isAspectCorrected = CFG_GetConfigBool("aspect", true);
 	bool hasBorder = CFG_GetConfigBool("border", true);
 	bool isIntegerScaled = CFG_GetConfigBool("integer", false);
-	bool overrideCopyProtection = CFG_GetConfigBool("ck6_noCreatureQuestion", false);
+	#ifdef WITH_KEEN6_COPY_PROTECTION_OVERRIDE
+		bool overrideCopyProtection = true;
+	#else
+		bool overrideCopyProtection = CFG_GetConfigBool("ck6_noCreatureQuestion", true) /* keen456: skip by default */;
+	#endif
 	int swapInterval = CFG_GetConfigInt("swapInterval", 1);
+#ifdef WITH_RF_INTERP
+	// The 'interpolation' option picks the mode, and also enables or disables
+	// the 'interpolation' fix if set. Otherwise the profile decides.
+	RFI_Mode interpMode = (RFI_Mode)CFG_GetConfigEnum("interpolation", rfi_modeStrings, RFI_Mode_Off);
+	if (CFG_ConfigExists("interpolation"))
+		CK_Fix_SetOverride("interpolation", interpMode != RFI_Mode_Off);
+	// Screen filters, aspect ratio and pixel softness (keen456-omnispeak-fork #101)
+	VLF_SetFilter((VLF_Filter)CFG_GetConfigEnum("filter", vlf_filterStrings, VLF_Filter_Off));
+	VLF_SetPixels((VLF_Pixels)CFG_GetConfigEnum("pixels", vlf_pixelsStrings, VLF_Pixels_Crisp));
+	VLF_SetBrightness(CFG_GetConfigInt("filterbright2", VLF_Bright_Medium));
+	VLF_SetScanStyle(CFG_GetConfigInt("scanstyle", VLF_ScanStyle_Fine));
+	vl_aspectMode = CFG_GetConfigEnum("aspectMode", vl_aspectStrings, VL_Aspect_Auto);
+	// Zoom out level (keen456-omnispeak-fork #106); shown only with the 'zoom' fix
+	rf_zoomLevel = CFG_GetConfigInt("zoom", 1); // default: zoom out 1; a saved choice (even 0) is kept
+	if (rf_zoomLevel < 0 || rf_zoomLevel >= RF_ZOOM_LEVELS)
+		rf_zoomLevel = 1;
+#endif
+	// Camera dead zone level (keen456-omnispeak-fork #108); used only with the 'camera-deadzone' fix
+	ck_cameraLevel = CFG_GetConfigInt("camera", 1);
+	if (ck_cameraLevel < 0 || ck_cameraLevel >= CK_CAMERA_LEVELS)
+		ck_cameraLevel = 1;
 #ifdef CK_ENABLE_PLAYLOOP_DUMPER
 	const char *dumperFilename = NULL;
 #endif
@@ -711,6 +758,122 @@ int main(int argc, char *argv[])
 		{
 			overrideCopyProtection = true;
 		}
+		else if (!CK_Cross_strcasecmp(argv[i], "/PROFILE"))
+		{
+			if (i + 1 >= argc || !CK_Fix_SetProfile(argv[++i]))
+				Quit("/PROFILE needs 'vanilla' or 'enhanced'");
+		}
+		else if (!CK_Cross_strcasecmp(argv[i], "/FIX") || !CK_Cross_strcasecmp(argv[i], "/NOFIX"))
+		{
+			bool enable = !CK_Cross_strcasecmp(argv[i], "/FIX");
+			if (i + 1 >= argc)
+				QuitF("%s needs the name of a fix", argv[i]);
+			if (!CK_Fix_SetOverride(argv[i + 1], enable))
+				QuitF("Unknown fix \"%s\"", argv[i + 1]);
+			++i;
+		}
+		else if (!CK_Cross_strcasecmp(argv[i], "/MODERNCONTROLS"))
+		{
+			// Alt = press+release pogo toggle that also jumps (keen456-decomp #100)
+			CK_Fix_SetOverride("modern-controls", true);
+		}
+		else if (!CK_Cross_strcasecmp(argv[i], "/NOMODERNCONTROLS"))
+		{
+			CK_Fix_SetOverride("modern-controls", false);
+		}
+		else if (!CK_Cross_strcasecmp(argv[i], "/XRAY"))
+		{
+			// Display only: hidden passages drawn see-through; F10+H toggles it (keen456-omnispeak-fork #104)
+			CK_Fix_SetOverride("xray", true);
+			rf_xrayAllowToggle = true;
+		}
+		else if (!CK_Cross_strcasecmp(argv[i], "/NOXRAY"))
+		{
+			CK_Fix_SetOverride("xray", false);
+		}
+		else if (!CK_Cross_strcasecmp(argv[i], "/POGOHOLD"))
+		{
+			// Modern pogo auto-retract hold time in ms; 0 or OFF disables it.
+			if (i + 1 >= argc)
+				QuitF("%s needs a time in ms (or OFF)", argv[i]);
+			++i;
+			ck_pogoHoldCli = CK_Cross_strcasecmp(argv[i], "OFF") ? atoi(argv[i]) : 0;
+		}
+		else if (!CK_Cross_strcasecmp(argv[i], "/FORCEFIXES"))
+		{
+			// Testing only: lets fixes that change the game state run during demos and dumps.
+			CK_Fix_SetForce(true);
+		}
+#ifdef WITH_RF_INTERP
+		else if (!CK_Cross_strcasecmp(argv[i], "/INTERP"))
+		{
+			// Optional mode argument; a bare /INTERP means "pixel".
+			interpMode = RFI_Mode_Pixel;
+			for (int m = 0; i + 1 < argc && rfi_modeStrings[m]; ++m)
+			{
+				if (!CK_Cross_strcasecmp(argv[i + 1], rfi_modeStrings[m]))
+				{
+					interpMode = (RFI_Mode)m;
+					++i;
+					break;
+				}
+			}
+			CK_Fix_SetOverride("interpolation", interpMode != RFI_Mode_Off);
+		}
+		else if (!CK_Cross_strcasecmp(argv[i], "/NOINTERP"))
+		{
+			CK_Fix_SetOverride("interpolation", false);
+		}
+		else if (!CK_Cross_strcasecmp(argv[i], "/ZOOM"))
+		{
+			// /ZOOM 0|1|2: starting zoom level (vanilla, out 1, out 2); Z cycles it and saves it (#106)
+			if (i + 1 >= argc || argv[i + 1][0] < '0' || argv[i + 1][0] >= '0' + RF_ZOOM_LEVELS || argv[i + 1][1])
+				Quit("/ZOOM needs 0, 1 or 2");
+			rf_zoomLevel = argv[++i][0] - '0';
+		}
+		else if (!CK_Cross_strcasecmp(argv[i], "/FILTERBRIGHT"))
+		{
+			// /FILTERBRIGHT 0..4: screen filter brightness (off, low, medium, full, bright); B cycles it (#109)
+			if (i + 1 >= argc || argv[i + 1][0] < '0' || argv[i + 1][0] >= '0' + VLF_Bright_Count || argv[i + 1][1])
+				Quit("/FILTERBRIGHT needs 0 to 4");
+			VLF_SetBrightness(argv[++i][0] - '0');
+		}
+		else if (!CK_Cross_strcasecmp(argv[i], "/SCANSTYLE"))
+		{
+			// /SCANSTYLE 0|1|2: scanline style (fine, strong, thick), keen456-omnispeak-fork #111
+			if (i + 1 >= argc || argv[i + 1][0] < '0' || argv[i + 1][0] >= '0' + VLF_ScanStyle_Count || argv[i + 1][1])
+				Quit("/SCANSTYLE needs 0, 1 or 2");
+			VLF_SetScanStyle(argv[++i][0] - '0');
+		}
+		else if (!CK_Cross_strcasecmp(argv[i], "/CAMERA"))
+		{
+			// /CAMERA 0..3: camera dead zone (vanilla, scaled, loose, very loose); C cycles it (#108)
+			if (i + 1 >= argc || argv[i + 1][0] < '0' || argv[i + 1][0] >= '0' + CK_CAMERA_LEVELS || argv[i + 1][1])
+				Quit("/CAMERA needs 0, 1, 2 or 3");
+			ck_cameraLevel = argv[++i][0] - '0';
+		}
+		else if (!CK_Cross_strcasecmp(argv[i], "/FILTER") || !CK_Cross_strcasecmp(argv[i], "/PIXELS") || !CK_Cross_strcasecmp(argv[i], "/ASPECT"))
+		{
+			// /FILTER off|scanlines|crt|curved|rgb|soft (amber and green were removed: they read as off), /PIXELS crisp|light|low|medium|high,
+			// /ASPECT auto|4:3|as-is|16:10|16:9|fit
+			char kind = (char)(argv[i][1] | 0x20);
+			const char **names = kind == 'f' ? vlf_filterStrings : kind == 'p' ? vlf_pixelsStrings : vl_aspectStrings;
+			if (i + 1 >= argc)
+				QuitF("%s needs a value", argv[i]);
+			++i;
+			int v = -1;
+			for (int m = 0; names[m]; ++m)
+				if (!CK_Cross_strcasecmp(argv[i], names[m]))
+					v = m;
+			if (v < 0 && kind == 'f' && (!CK_Cross_strcasecmp(argv[i], "amber") || !CK_Cross_strcasecmp(argv[i], "green")))
+				v = 0; // removed monochrome filters: fall back to off
+			if (v < 0)
+				QuitF("Unknown value '%s' for %s", argv[i], argv[i - 1]);
+			if (kind == 'f') VLF_SetFilter((VLF_Filter)v);
+			else if (kind == 'p') VLF_SetPixels((VLF_Pixels)v);
+			else vl_aspectMode = v;
+		}
+#endif
 #ifdef CK_ENABLE_PLAYLOOP_DUMPER
 		else if (!CK_Cross_strcasecmp(argv[i], "/DUMPFILE"))
 		{
@@ -792,11 +955,38 @@ int main(int argc, char *argv[])
 			return 1;
 		}
 		printf("Writing to dump file %s\n", dumperFilename);
+		CK_Fix_SetDumping(true);
+	}
+#endif
+
+	CK_Fix_Startup();
+	in_modernPogoHoldMs = (ck_pogoHoldCli >= 0) ? ck_pogoHoldCli : CFG_GetConfigInt("modernPogoHold", 180);
+
+#ifdef CK_ENABLE_PLAYLOOP_DUMPER
+	// Record the active fixes next to the dump, keeping the dump itself DOS-comparable.
+	if (dumperFilename != NULL)
+	{
+		char metaFilename[1024];
+		snprintf(metaFilename, sizeof(metaFilename), "%s.meta", dumperFilename);
+		FILE *metaFile = fopen(metaFilename, "w");
+		if (metaFile)
+		{
+			fprintf(metaFile, "episode %d\n", episodeNumber);
+			CK_Fix_WriteInfo(metaFile);
+			fclose(metaFile);
+		}
 	}
 #endif
 
 	vl_swapInterval = swapInterval;
 	VL_SetParams(isFullScreen, isAspectCorrected, hasBorder, isIntegerScaled);
+#ifdef WITH_RF_INTERP
+	if (!CK_FIX(Interpolation))
+		interpMode = RFI_Mode_Off;
+	else if (interpMode == RFI_Mode_Off)
+		interpMode = RFI_Mode_Pixel; // e.g. /FIX interpolation with 'interpolation = off'
+	RFI_Startup(interpMode);
+#endif
 
 	if (overrideCopyProtection)
 		ck6_creatureQuestionDone = true;
@@ -805,6 +995,10 @@ int main(int argc, char *argv[])
 	KW_SetStartWorld();
 
 	CK_InitGame();
+
+	// Example fix (see ck_fix.h): a presentation-only entry showing the pattern.
+	if (CK_FIX(Example))
+		CK_Cross_LogMessage(CK_LOG_MSG_NORMAL, "Compat: the example fix is active.\n");
 
 	for (int i = 1; i < argc; ++i)
 	{

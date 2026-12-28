@@ -55,6 +55,8 @@ void CK_PRINTF_FORMAT(2, 3) CK_Cross_LogMessage(CK_Log_Message_Class_T msgClass,
 		fprintf(stderr, "Error: ");
 		vfprintf(stderr, format, args);
 		break;
+	case CK_LOG_MSG_NONE:
+		break;
 	}
 	va_end(args);
 }
@@ -130,3 +132,49 @@ size_t CK_Cross_strscpy(char* dst, const char* src, size_t bufsiz)
 	}
 	Quit("strscpy: Buffer too small!");
 };
+
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+extern void Web_SaveConfig(void);
+static void CK_Cross_WebPoll(void)
+{
+	static double lastChk = 0;
+	double now = emscripten_get_now();
+	if (now - lastChk < 500.0)
+		return;
+	lastChk = now;
+	if (EM_ASM_INT({ return Module.saveReq ? 1 : 0; }))
+	{
+		EM_ASM({ Module.saveReq = 0; });
+		Web_SaveConfig();
+	}
+}
+
+void CK_Cross_YieldNow(void)
+{
+	CK_Cross_WebPoll();
+	emscripten_sleep(0);
+}
+
+static double ck_cross_lastYield = 0;
+
+void CK_Cross_NoteYield(void)
+{
+	ck_cross_lastYield = emscripten_get_now();
+}
+
+/* Busy loops (IN_PumpEvents) call this. It yields only when nothing else has
+ * yielded for 4 ms. A yield after requestAnimationFrame resumed us would move the
+ * next draw out of the rAF callback, so it would only show a refresh later
+ * (keen456-decomp #98); VL_WaitRAF therefore counts as a yield. */
+void CK_Cross_Yield(void)
+{
+	double now = emscripten_get_now();
+	CK_Cross_WebPoll(); /* rate-limited itself; must run even when we don't sleep */
+	if (now - ck_cross_lastYield >= 4.0)
+	{
+		emscripten_sleep(0);
+		ck_cross_lastYield = emscripten_get_now();
+	}
+}
+#endif

@@ -448,9 +448,11 @@ int SD_SDL_t0InterruptThread(void *param)
 
 		if (currPitTicks >= SD_SDL_nextTickAt)
 		{
-			SDL_LockAudio();
+			if (SD_SDL_AudioSubsystem_Up)
+				SDL_LockAudio();
 			SDL_t0Service();
-			SDL_UnlockAudio();
+			if (SD_SDL_AudioSubsystem_Up)
+				SDL_UnlockAudio();
 			if (!SD_SDL_WaitTicksSpin)
 				SDL_CondBroadcast(SD_SDL_TimerConditionVar);
 			SD_SDL_nextTickAt += SD_SDL_timerDivisor;
@@ -511,7 +513,14 @@ void SD_SDL_Startup(void)
 		sd_oplEmulator = SD_OPL_EMULATOR_DBOPL;
 	}
 
+#ifdef __EMSCRIPTEN__
+	/* Browser: the audio callback runs the PIT service, so music and sound
+	 * effects are sample-accurate. The game clock (TimeCount) does not come
+	 * from it (callbacks arrive in bursts): see SD_GetTimeCount in id_sd.c. */
+	SD_SDL_useTimerFallback = false;
+#else
 	SD_SDL_useTimerFallback = !CFG_GetConfigBool("sd_sdl_audioSync", false);
+#endif
 
 	for (int i = 0; i < us_argc; ++i)
 	{
@@ -562,7 +571,11 @@ void SD_SDL_Startup(void)
 		// Under wine, small buffer sizes cause a lot of crackling, so we double the
 		// buffer size. This will result in a tiny amount (~10ms) of extra lag on windows,
 		// but it's a price I'm prepared to pay to not have my ears explode.
-#ifdef _WIN32
+#if defined(__EMSCRIPTEN__)
+		/* browser: the callback runs on the main thread between frames, so the
+		 * buffer must cover a slow frame or two (2048 @ 49716 Hz = 41 ms) */
+		SD_SDL_AudioSpec.samples = CFG_GetConfigInt("audioBufferSamples", 2048);
+#elif defined(_WIN32)
 		SD_SDL_AudioSpec.samples = CFG_GetConfigInt("audioBufferSamples", 1024);
 #else
 		SD_SDL_AudioSpec.samples = CFG_GetConfigInt("audioBufferSamples", 512);
@@ -604,7 +617,9 @@ void SD_SDL_Startup(void)
 		CK_Cross_LogMessage(CK_LOG_MSG_WARNING, "Using SDL sound timer fallback with SDL 1.2: precision issues may make the game run at the wrong speed.\n");
 #endif
 		SD_SDL_nextTickAt = currPitTicks;
-#if SDL_VERSION_ATLEAST(2, 0, 0)
+#if defined(__EMSCRIPTEN__)
+		/* unused in the browser (callback-driven PIT) */
+#elif SDL_VERSION_ATLEAST(2, 0, 0)
 		SD_SDL_t0Thread = SDL_CreateThread(SD_SDL_t0InterruptThread, "ID_SD: t0 interrupt thread.", NULL);
 #else
 		SD_SDL_t0Thread = SDL_CreateThread(SD_SDL_t0InterruptThread, NULL);
@@ -614,16 +629,24 @@ void SD_SDL_Startup(void)
 
 void SD_SDL_Shutdown(void)
 {
-	if (SD_SDL_AudioSubsystem_Up)
-	{
-		SDL_CloseAudio();
-		SDL_QuitSubSystem(SDL_INIT_AUDIO);
-		SD_SDL_AudioSubsystem_Up = false;
-	}
+	/* Stop and join the t0 interrupt thread BEFORE closing audio: it calls
+	 * SDL_LockAudio(), and locking the audio device's mutex after
+	 * SDL_CloseAudio() destroyed it aborts on Android (FORTIFY) and is
+	 * undefined everywhere else. */
 	if (SD_SDL_useTimerFallback)
 	{
 		SD_SDL_useTimerFallback = false;
-		SDL_WaitThread(SD_SDL_t0Thread, NULL);
+#ifndef __EMSCRIPTEN__
+		if (SD_SDL_t0Thread)
+			SDL_WaitThread(SD_SDL_t0Thread, NULL);
+		SD_SDL_t0Thread = NULL;
+#endif
+	}
+	if (SD_SDL_AudioSubsystem_Up)
+	{
+		SD_SDL_AudioSubsystem_Up = false;
+		SDL_CloseAudio();
+		SDL_QuitSubSystem(SDL_INIT_AUDIO);
 	}
 }
 
@@ -647,8 +670,13 @@ void SD_SDL_Unlock()
 	SD_SDL_IsLocked = false;
 }
 
+
 void SD_SDL_WaitTick()
 {
+#ifdef __EMSCRIPTEN__
+	CK_Cross_YieldNow(); /* the clock is wall-time based; just let the browser run */
+	return;
+#endif
 	SDL_mutex *mtx = SDL_CreateMutex();
 	SDL_LockMutex(mtx);
 	// Timeout of 2ms, as the PIT rate is ~1.1ms..

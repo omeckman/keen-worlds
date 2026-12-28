@@ -36,11 +36,17 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "kw_world.h"
 #include "kw_music.h"
 #include "ck_play.h"
+#include "ck_fix.h"
+#ifdef WITH_RF_INTERP
+#include "rf_interp.h"
+#include "id_vl_filter.h"
+#endif
 
 #define US_MAX_JOYSTICK_NAME_LENGTH 28
 
 #define US_MAX_JOYSTICKS 2
 
+void USL_DrawCardItemIcon(US_CardItem *item);
 void CK_US_SetKeyBinding(US_CardItem *item, int which_control);
 void CK_US_SetJoyBinding(US_CardItem *item, IN_JoyConfItem which_control);
 
@@ -114,6 +120,83 @@ bool CK_US_AspectCorrectMenuProc(US_CardMsg msg, US_CardItem *item)
 	CK_US_UpdateOptionsMenus();
 	return true;
 }
+
+bool CK_US_ModernControlsMenuProc(US_CardMsg msg, US_CardItem *item)
+{
+	if (msg != US_MSG_CardEntered)
+		return false;
+
+	bool on = !CK_Fix_Enabled(CK_FIX_ModernControls);
+	CK_Fix_SetEnabled(CK_FIX_ModernControls, on);
+	CFG_SetConfigBool("fix_modern-controls", on);
+	USL_CtlDialog(on ? "Modern controls now on" : "Modern controls now off", "Press any key", NULL);
+	CK_US_UpdateOptionsMenus();
+	return true;
+}
+
+#ifdef WITH_RF_INTERP
+bool CK_US_SmoothingMenuProc(US_CardMsg msg, US_CardItem *item)
+{
+	if (msg != US_MSG_CardEntered)
+		return false;
+
+	// Off -> Grid -> Pixel -> Subpixel -> Off
+	RFI_Mode cur = RFI_Enabled() ? RFI_GetMode() : RFI_Mode_Off;
+	RFI_Mode next = (cur == RFI_Mode_Subpixel) ? RFI_Mode_Off : (RFI_Mode)(cur + 1);
+	CK_Fix_SetEnabled(CK_FIX_Interpolation, next != RFI_Mode_Off);
+	RFI_SetMode(next);
+	CFG_SetConfigEnum("interpolation", rfi_modeStrings, next);
+	USL_CtlDialog("Smoothing mode changed", "Press any key", NULL);
+	CK_US_UpdateOptionsMenus();
+	return true;
+}
+
+// Screen filter / aspect / pixel softness (keen456-omnispeak-fork #101). Each press cycles to the next value.
+bool CK_US_FilterMenuProc(US_CardMsg msg, US_CardItem *item)
+{
+	if (msg != US_MSG_CardEntered)
+		return false;
+	VLF_Filter next = (VLF_Filter)((VLF_GetFilter() + 1) % VLF_Filter_Count);
+	VLF_SetFilter(next);
+	CFG_SetConfigEnum("filter", vlf_filterStrings, next);
+	CK_US_UpdateOptionsMenus();
+	return true;
+}
+
+bool CK_US_AspectModeMenuProc(US_CardMsg msg, US_CardItem *item)
+{
+	if (msg != US_MSG_CardEntered)
+		return false;
+	vl_aspectMode = (vl_aspectMode + 1) % VL_Aspect_Count;
+	CFG_SetConfigEnum("aspectMode", vl_aspectStrings, vl_aspectMode);
+	CK_US_UpdateOptionsMenus();
+	return true;
+}
+
+bool CK_US_PixelsMenuProc(US_CardMsg msg, US_CardItem *item)
+{
+	if (msg != US_MSG_CardEntered)
+		return false;
+	VLF_Pixels next = (VLF_Pixels)((VLF_GetPixels() + 1) % VLF_Pixels_Count);
+	VLF_SetPixels(next);
+	CFG_SetConfigEnum("pixels", vlf_pixelsStrings, next);
+	CK_US_UpdateOptionsMenus();
+	return true;
+}
+
+bool CK_US_CameraSmoothingMenuProc(US_CardMsg msg, US_CardItem *item)
+{
+	if (msg != US_MSG_CardEntered)
+		return false;
+
+	bool on = !CK_Fix_Enabled(CK_FIX_CameraSmoothing);
+	CK_Fix_SetEnabled(CK_FIX_CameraSmoothing, on);
+	CFG_SetConfigBool("fix_camera-smoothing", on);
+	USL_CtlDialog(on ? "Camera smoothing now on" : "Camera smoothing now off", "Press any key", NULL);
+	CK_US_UpdateOptionsMenus();
+	return true;
+}
+#endif
 
 bool CK_US_BorderMenuProc(US_CardMsg msg, US_CardItem *item)
 {
@@ -612,10 +695,18 @@ US_Card ck_us_aspectCorrectMenu = {0, 0, 0, 0, 0, &CK_US_AspectCorrectMenuProc, 
 US_Card ck_us_borderMenu = {0, 0, 0, 0, 0, &CK_US_BorderMenuProc, 0, 0, 0};
 US_Card ck_us_integerMenu = {0, 0, 0, 0, 0, &CK_US_IntegerMenuProc, 0, 0, 0};
 US_Card ck_us_vsyncMenu = {0, 0, 0, 0, 0, &CK_US_VSyncMenuProc, 0, 0, 0};
+#ifdef WITH_RF_INTERP
+US_Card ck_us_smoothingMenu = {0, 0, 0, 0, 0, &CK_US_SmoothingMenuProc, 0, 0, 0};
+US_Card ck_us_cameraSmoothingMenu = {0, 0, 0, 0, 0, &CK_US_CameraSmoothingMenuProc, 0, 0, 0};
+US_Card ck_us_filterMenu = {0, 0, 0, 0, 0, &CK_US_FilterMenuProc, 0, 0, 0};
+US_Card ck_us_aspectModeMenu = {0, 0, 0, 0, 0, &CK_US_AspectModeMenuProc, 0, 0, 0};
+US_Card ck_us_pixelsMenu = {0, 0, 0, 0, 0, &CK_US_PixelsMenuProc, 0, 0, 0};
+#endif
 #endif
 #ifdef EXTRA_JOYSTICK_OPTIONS
 US_Card ck_us_joyMotionModeMenu = {0, 0, 0, 0, 0, &CK_US_JoyMotionModeMenuProc, 0, 0, 0};
 #endif
+US_Card ck_us_modernControlsMenu = {0, 0, 0, 0, 0, &CK_US_ModernControlsMenuProc, 0, 0, 0};
 #ifdef QUICKSAVE_ENABLED
 US_Card ck_us_quickSaveMenu = {0, 0, 0, 0, 0, &CK_US_QuickSaveConfirmMenuProc, 0, 0, 0};
 #endif
@@ -681,7 +772,15 @@ US_CardItem ck_us_optionsMenuItems[] = {
 	{US_ITEM_Submenu, 0, IN_SC_B, "", US_Comm_None, &ck_us_borderMenu, 0, 0},
 	{US_ITEM_Submenu, 0, IN_SC_I, "", US_Comm_None, &ck_us_integerMenu, 0, 0},
 	{US_ITEM_Submenu, 0, IN_SC_V, "", US_Comm_None, &ck_us_vsyncMenu, 0, 0},
+#ifdef WITH_RF_INTERP
+	{US_ITEM_Submenu, 0, IN_SC_O, "", US_Comm_None, &ck_us_smoothingMenu, 0, 0},
+	{US_ITEM_Submenu, 0, IN_SC_G, "", US_Comm_None, &ck_us_cameraSmoothingMenu, 0, 0},
+	{US_ITEM_Submenu, 0, IN_SC_L, "", US_Comm_None, &ck_us_filterMenu, 0, 0},
+	{US_ITEM_Submenu, 0, IN_SC_R, "", US_Comm_None, &ck_us_aspectModeMenu, 0, 0},
+	{US_ITEM_Submenu, 0, IN_SC_X, "", US_Comm_None, &ck_us_pixelsMenu, 0, 0},
 #endif
+#endif
+	{US_ITEM_Submenu, 0, IN_SC_P, "", US_Comm_None, &ck_us_modernControlsMenu, 0, 0},
 #ifdef QUICKSAVE_ENABLED
 	{US_ITEM_Submenu, 0, IN_SC_Q, "", US_Comm_None, &ck_us_quickSaveMenu, 0, 0},
 #endif
@@ -1468,6 +1567,16 @@ void CK_US_SetJoystickName(US_CardItem *item, int joystick)
 	item->caption = str[joystick];
 }
 #endif
+#ifdef EXTRA_GRAPHICS_OPTIONS
+#ifdef WITH_RF_INTERP
+#define MODERN_OPTION_NUMBER 14
+#else
+#define MODERN_OPTION_NUMBER 9
+#endif
+#else
+#define MODERN_OPTION_NUMBER 4
+#endif
+#define QUICKSAVE_OPTION_NUMBER (MODERN_OPTION_NUMBER + 1)
 void CK_US_UpdateOptionsMenus(void)
 {
 	static char volumeCaption[32];
@@ -1488,16 +1597,25 @@ void CK_US_UpdateOptionsMenus(void)
 	ck_us_optionsMenuItems[6].caption = vl_hasOverscanBorder ? "OVERSCAN BORDER (ON)" : "OVERSCAN BORDER (OFF)";
 	ck_us_optionsMenuItems[7].caption = vl_isIntegerScaled ? "INTEGER SCALING (ON)" : "INTEGER SCALING (OFF)";
 	ck_us_optionsMenuItems[8].caption = vl_swapInterval ? "VSYNC (ON)" : "VSYNC (OFF)";
+#ifdef WITH_RF_INTERP
+	{
+		static const char *smoothCaps[] = {"SMOOTHING (OFF)", "SMOOTHING (GRID)", "SMOOTHING (PIXEL)", "SMOOTHING (SUBPIXEL)"};
+		ck_us_optionsMenuItems[9].caption = smoothCaps[RFI_Enabled() ? RFI_GetMode() : RFI_Mode_Off];
+		ck_us_optionsMenuItems[10].caption = CK_Fix_Enabled(CK_FIX_CameraSmoothing) ? "CAMERA SMOOTHING (ON)" : "CAMERA SMOOTHING (OFF)";
+		static const char *filterCaps[] = {"FILTER (OFF)", "FILTER (SCANLINES)", "FILTER (CRT)", "FILTER (CURVED)", "FILTER (RGB)", "FILTER (SOFT)"};
+		static const char *aspectCaps[] = {"ASPECT (AUTO)", "ASPECT (4:3)", "ASPECT (AS-IS)", "ASPECT (16:10)", "ASPECT (16:9)", "ASPECT (FIT)"};
+		static const char *pixelsCaps[] = {"PIXELS (CRISP)", "PIXELS (LIGHT)", "PIXELS (LOW)", "PIXELS (MEDIUM)", "PIXELS (HIGH)"};
+		ck_us_optionsMenuItems[11].caption = filterCaps[VLF_GetFilter()];
+		ck_us_optionsMenuItems[12].caption = aspectCaps[vl_aspectMode];
+		ck_us_optionsMenuItems[13].caption = pixelsCaps[VLF_GetPixels()];
+	}
 #endif
+#endif
+	ck_us_optionsMenuItems[MODERN_OPTION_NUMBER].caption = CK_Fix_Enabled(CK_FIX_ModernControls) ? "MODERN CONTROLS (ON)" : "MODERN CONTROLS (OFF)";
 #ifdef EXTRA_JOYSTICK_OPTIONS
 	ck_us_joyconfMenuItems[(int)IN_joy_modern].caption = in_joyAdvancedMotion ? "MOTION MODE (MODERN)" : "MOTION MODE (CLASSIC)";
 #endif
 #ifdef QUICKSAVE_ENABLED
-#ifdef EXTRA_GRAPHICS_OPTIONS
-#define QUICKSAVE_OPTION_NUMBER 9
-#else
-#define QUICKSAVE_OPTION_NUMBER 4
-#endif
 	ck_us_optionsMenuItems[QUICKSAVE_OPTION_NUMBER].caption = CFG_GetConfigBool("ck_quickSaveConfirm", true) ? "CONFIRM QUICKSAVE (ON)" : "CONFIRM QUICKSAVE (OFF)";
 #endif
 

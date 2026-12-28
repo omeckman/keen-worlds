@@ -7,6 +7,9 @@
 #include "id_vl.h"
 #include "id_vl_private.h"
 #include "ck_cross.h"
+#ifdef WITH_RF_INTERP
+#include "id_vl_filter.h"
+#endif
 
 #define VL_SDL2GL_NUM_BUFFERS 2
 
@@ -210,7 +213,7 @@ const char *pxprog = "#version 110\n"
 		     "\tgl_FragColor = texture1D(palette,texture2D(screenBuf, gl_TexCoord[0].xy).r);\n"
 		     "}\n";
 
-void VL_SDL2GL_SetIcon(SDL_Window *wnd);
+void VL_SDL_SetIcon(SDL_Window *wnd);
 
 static void VL_SDL2GL_SetVideoMode(int mode)
 {
@@ -224,7 +227,7 @@ static void VL_SDL2GL_SetVideoMode(int mode)
 #endif
 		int scale = VL_CalculateDefaultWindowScale(desktopBounds.w, desktopBounds.h);
 		vl_sdl2gl_window = SDL_CreateWindow(VL_WINDOW_TITLE, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
-			VL_DEFAULT_WINDOW_WIDTH(scale), VL_DEFAULT_WINDOW_HEIGHT(scale),
+			VL_DefaultWindowWidth(scale, desktopBounds.w), VL_DEFAULT_WINDOW_HEIGHT(scale),
 			SDL_WINDOW_ALLOW_HIGHDPI | SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | (vl_isFullScreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0));
 		vl_sdl2gl_context = SDL_GL_CreateContext(vl_sdl2gl_window);
 		vl_sdl2gl_screenWidth = VL_EGAVGA_GFX_WIDTH;
@@ -232,7 +235,7 @@ static void VL_SDL2GL_SetVideoMode(int mode)
 
 		SDL_SetWindowMinimumSize(vl_sdl2gl_window, VL_VGA_GFX_SCALED_WIDTH_PLUS_BORDER / VL_VGA_GFX_WIDTH_SCALEFACTOR, VL_VGA_GFX_SCALED_HEIGHT_PLUS_BORDER / VL_VGA_GFX_HEIGHT_SCALEFACTOR);
 
-		VL_SDL2GL_SetIcon(vl_sdl2gl_window);
+		VL_SDL_SetIcon(vl_sdl2gl_window);
 
 		if (!VL_SDL2GL_LoadGLProcs())
 		{
@@ -558,6 +561,49 @@ static void VL_SDL2GL_ScrollSurface(void *surface, int x, int y)
 		VL_SDL2GL_SurfaceToSelf(surface, dx, dy, sx, sy, w, h);
 }
 
+#ifdef WITH_RF_INTERP
+// A pre-composited ARGB frame from rf_interp.c, drawn over the screen surface by the next present.
+static const uint32_t *vl_sdl2gl_argbFrame;
+static int vl_sdl2gl_argbW, vl_sdl2gl_argbH;
+static GLuint vl_sdl2gl_argbTexture;
+
+static void VL_SDL2GL_SetARGBFrame(const uint32_t *argb, int w, int h)
+{
+	/* screen filters (#101); identity when off */
+	argb = VLF_Apply(argb, w, h, &w, &h);
+	if (vl_sdl2gl_argbTexture && (w != vl_sdl2gl_argbW || h != vl_sdl2gl_argbH))
+	{
+		id_glDeleteTextures(1, &vl_sdl2gl_argbTexture);
+		vl_sdl2gl_argbTexture = 0;
+	}
+	vl_sdl2gl_argbFrame = argb;
+	vl_sdl2gl_argbW = w;
+	vl_sdl2gl_argbH = h;
+}
+
+static void VL_SDL2GL_DrawARGBFrame(void)
+{
+	if (!vl_sdl2gl_argbTexture)
+	{
+		id_glGenTextures(1, &vl_sdl2gl_argbTexture);
+		id_glBindTexture(GL_TEXTURE_2D, vl_sdl2gl_argbTexture);
+		id_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+		id_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		id_glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, vl_sdl2gl_argbW, vl_sdl2gl_argbH, 0, GL_BGRA, GL_UNSIGNED_BYTE, 0);
+	}
+	id_glBindTexture(GL_TEXTURE_2D, vl_sdl2gl_argbTexture);
+	id_glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+	id_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, vl_sdl2gl_argbW, vl_sdl2gl_argbH, GL_BGRA, GL_UNSIGNED_BYTE, vl_sdl2gl_argbFrame);
+
+	float vtxCoords[] = {-1.0f, -1.0f, 1.0f, -1.0f, 1.0f, 1.0f, -1.0f, 1.0f};
+	float texCoords[] = {0.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f};
+	id_glUseProgram(0);
+	id_glVertexPointer(2, GL_FLOAT, 0, vtxCoords);
+	id_glTexCoordPointer(2, GL_FLOAT, 0, texCoords);
+	id_glDrawArrays(GL_QUADS, 0, 4);
+}
+#endif
+
 static void VL_SDL2GL_Present(void *surface, int scrlX, int scrlY, bool singleBuffered)
 {
 	int realWinW, realWinH;
@@ -566,7 +612,7 @@ static void VL_SDL2GL_Present(void *surface, int scrlX, int scrlY, bool singleBu
 
 	VL_CalculateRenderRegions(realWinW, realWinH);
 
-	if (vl_isAspectCorrected || vl_isIntegerScaled)
+	if (vl_isAspectCorrected || vl_isIntegerScaled || vl_aspectMode != VL_Aspect_Auto)
 	{
 		id_glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
 		id_glClear(GL_COLOR_BUFFER_BIT);
@@ -614,7 +660,12 @@ static void VL_SDL2GL_Present(void *surface, int scrlX, int scrlY, bool singleBu
 	}
 
 	id_glClear(GL_COLOR_BUFFER_BIT);
-	id_glViewport(vl_renderRgn_x, vl_renderRgn_y, vl_renderRgn_w, vl_renderRgn_h);
+	{
+		/* #103: the 320-wide screen is pillarboxed in a widescreen region */
+		int vx = vl_renderRgn_x, vw = vl_renderRgn_w;
+		VL_GameRectX(VL_EGAVGA_GFX_WIDTH, &vx, &vw);
+		id_glViewport(vx, vl_renderRgn_y, vw, vl_renderRgn_h);
+	}
 
 	VL_SDL2GL_Surface *surf = (VL_SDL2GL_Surface *)surface;
 	id_glBindTexture(GL_TEXTURE_2D, surf->textureHandle);
@@ -644,6 +695,38 @@ static void VL_SDL2GL_Present(void *surface, int scrlX, int scrlY, bool singleBu
 	id_glTexCoordPointer(2, GL_FLOAT, 0, texCoords);
 
 	id_glDrawArrays(GL_QUADS, 0, 4);
+#ifdef WITH_RF_INTERP
+	bool ownFrame = false;
+	if (!vl_sdl2gl_argbFrame && (VLF_Active() || VLF_LabelActive())) /* #106: hotkey label */
+	{
+		/* Smoothing off but a screen filter on: expand the EGA surface to ARGB and filter it. */
+		static uint32_t frame[VL_EGAVGA_GFX_WIDTH * VL_EGAVGA_GFX_HEIGHT];
+		uint32_t pal[16];
+		for (int i = 0; i < 16; ++i)
+		{
+			const uint8_t *c = VL_EGARGBColorTable[vl_emuegavgaadapter.palette[i]];
+			pal[i] = 0xFF000000u | (c[0] << 16) | (c[1] << 8) | c[2];
+		}
+		const uint8_t *data = (const uint8_t *)surf->data;
+		for (int y = 0; y < VL_EGAVGA_GFX_HEIGHT; ++y)
+			for (int x = 0; x < VL_EGAVGA_GFX_WIDTH; ++x)
+				frame[y * VL_EGAVGA_GFX_WIDTH + x] = pal[data[(scrlY + y) * surf->w + scrlX + x] & 15];
+		double pcf = (double)SDL_GetPerformanceCounter() / (double)SDL_GetPerformanceFrequency();
+		VL_SDL2GL_SetARGBFrame(frame, VL_EGAVGA_GFX_WIDTH, VL_EGAVGA_GFX_HEIGHT);
+		vl_filterWorkS += (double)SDL_GetPerformanceCounter() / (double)SDL_GetPerformanceFrequency() - pcf;
+		ownFrame = true;
+	}
+	if (vl_sdl2gl_argbFrame)
+	{
+		/* #103: a wide composed frame fills the region, a 320-wide one is pillarboxed */
+		int vx = vl_renderRgn_x, vw = vl_renderRgn_w;
+		VL_GameRectX(vl_sdl2gl_argbH > 0 ? vl_sdl2gl_argbW * VL_EGAVGA_GFX_HEIGHT / vl_sdl2gl_argbH : VL_EGAVGA_GFX_WIDTH, &vx, &vw);
+		id_glViewport(vx, vl_renderRgn_y, vw, vl_renderRgn_h);
+		VL_SDL2GL_DrawARGBFrame();
+	}
+	if (ownFrame)
+		vl_sdl2gl_argbFrame = NULL;
+#endif
 
 	id_glViewport(vl_fullRgn_x, realWinH - vl_fullRgn_y - vl_fullRgn_h, vl_fullRgn_w, vl_fullRgn_h);
 	// Use EXT_framebuffer_blit if available, otherwise draw a quad.
@@ -652,8 +735,14 @@ static void VL_SDL2GL_Present(void *surface, int scrlX, int scrlY, bool singleBu
 		id_glBindFramebufferEXT(GL_DRAW_FRAMEBUFFER_EXT, 0);
 		id_glBindFramebufferEXT(GL_READ_FRAMEBUFFER_EXT, vl_sdl2gl_framebufferObject);
 
-		id_glBlitFramebufferEXT(0, 0, vl_integerWidth, vl_integerHeight,
-			vl_fullRgn_x, realWinH - vl_fullRgn_y - vl_fullRgn_h, vl_fullRgn_x + vl_fullRgn_w, realWinH - vl_fullRgn_y,
+		/* #103: a 320-wide frame in a widescreen region: blit only its part (frame + border),
+		 * so the bars stay black */
+		int sx = 0, sw = vl_integerWidth, dx = vl_fullRgn_x, dw = vl_fullRgn_w;
+		int shownW = (vl_sdl2gl_argbFrame && vl_sdl2gl_argbH > 0) ? vl_sdl2gl_argbW * VL_EGAVGA_GFX_HEIGHT / vl_sdl2gl_argbH : VL_EGAVGA_GFX_WIDTH;
+		VL_GameRectX(shownW, &sx, &sw);
+		VL_GameRectX(shownW, &dx, &dw);
+		id_glBlitFramebufferEXT(sx, 0, sx + sw, vl_integerHeight,
+			dx, realWinH - vl_fullRgn_y - vl_fullRgn_h, dx + dw, realWinH - vl_fullRgn_y,
 			GL_COLOR_BUFFER_BIT,
 			GL_LINEAR);
 	}
@@ -767,3 +856,25 @@ VL_Backend *VL_Impl_GetBackend()
 	SDL_GL_LoadLibrary(0);
 	return &vl_sdl2gl_backend;
 }
+
+#ifdef WITH_RF_INTERP
+// Present a pre-composited ARGB frame (used by rf_interp.c); it is drawn into
+// the render region in place of the screen surface, which is not flipped.
+void VL_PresentARGB(const uint32_t *argb, int w, int h, const char *title)
+{
+	double pcf = (double)SDL_GetPerformanceCounter() / (double)SDL_GetPerformanceFrequency();
+	VL_SDL2GL_SetARGBFrame(argb, w, h);
+	vl_filterWorkS += (double)SDL_GetPerformanceCounter() / (double)SDL_GetPerformanceFrequency() - pcf;
+	if (title)
+		SDL_SetWindowTitle(vl_sdl2gl_window, title);
+	VL_SDL2GL_Present(vl_emuegavgaadapter.screen, 0, 0, true);
+	vl_sdl2gl_argbFrame = NULL;
+}
+
+// The page flip VL_Present does after a refresh, for rf_interp.c, which presents its own frames.
+void VL_FlipPageNoPresent(void)
+{
+	VL_SDL2GL_Surface *surf = (VL_SDL2GL_Surface *)vl_emuegavgaadapter.screen;
+	VL_SDL2GL_SetSurfacePage(surf, (surf->activePage + 1) % VL_SDL2GL_NUM_BUFFERS);
+}
+#endif

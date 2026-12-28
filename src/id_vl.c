@@ -22,12 +22,15 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "id_ca.h"
 #include "id_mm.h"
 #include "id_rf.h"
+#include "id_sd.h"
 #include "id_vl_private.h"
 
 #include "ck_cross.h"
 #include "id_us.h"
+#include "ck_fix.h"
 
 #include <stdlib.h>
+#include <stdio.h>
 
 // EGA color palette in RGB format (technically more can be chosen with the VGA)
 static const uint8_t vl_standardColors[16][3] = {
@@ -189,6 +192,42 @@ void VL_SetPalette(uint8_t *palette)
 	VL_SetPaletteAndBorderColor(palette);
 }
 
+// keen456-decomp #78: one fade, stepping through vl_palette[] in the given
+// order. Vanilla delays 6 tics after each present, so a blocking vsync makes
+// every step longer than 6/70 s. With time-based-fades each step waits for an
+// absolute deadline on the 70 Hz game clock instead, absorbing the present time.
+// (KEEN WORLDS: stepTics, for its slower fades; the games' own is 6.)
+static void VL_FadeSteps(int first, int dir, int stepTics)
+{
+	if (!CK_FIX(TimeBasedFades))
+	{
+		// Vanilla.
+		for (int n = 0, i = first; n < 4; n++, i += dir)
+		{
+			vl_palette[i][16] = vl_border_color;
+			VL_SetPaletteAndBorderColor(vl_palette[i]);
+			VL_Present();
+			VL_DelayTics(stepTics);
+		}
+		return;
+	}
+	const char *dbgPresent = getenv("OMNI_DEBUG_FADES_PRESENT_TICS"); // debug: simulate a blocking present
+	uint32_t start = SD_GetTimeCount();
+	for (int n = 0, i = first; n < 4; n++, i += dir)
+	{
+		vl_palette[i][16] = vl_border_color;
+		VL_SetPaletteAndBorderColor(vl_palette[i]);
+		VL_Present();
+		if (dbgPresent)
+			VL_DelayTics(atoi(dbgPresent));
+		int32_t left = (int32_t)(start + stepTics * (n + 1) - SD_GetTimeCount());
+		if (left > 0)
+			VL_DelayTics(left);
+	}
+	if (getenv("OMNI_DEBUG_FADES"))
+		fprintf(stderr, "fade (time-based): %u tics\n", (unsigned)(SD_GetTimeCount() - start));
+}
+
 void VL_FadeToBlack(void)
 {
 	VL_FadeToBlackTimed(6);
@@ -196,13 +235,7 @@ void VL_FadeToBlack(void)
 
 void VL_FadeToBlackTimed(int stepTics)
 {
-	for (int i = 3; i >= 0; i--)
-	{
-		vl_palette[i][16] = vl_border_color;
-		VL_SetPaletteAndBorderColor(vl_palette[i]);
-		VL_Present();
-		VL_DelayTics(stepTics);
-	}
+	VL_FadeSteps(3, -1, stepTics);
 	vl_screenFaded = true;
 }
 
@@ -213,13 +246,7 @@ void VL_FadeFromBlack(void)
 
 void VL_FadeFromBlackTimed(int stepTics)
 {
-	for (int i = 0; i < 4; i++)
-	{
-		vl_palette[i][16] = vl_border_color;
-		VL_SetPaletteAndBorderColor(vl_palette[i]);
-		VL_Present();
-		VL_DelayTics(stepTics);
-	}
+	VL_FadeSteps(0, 1, stepTics);
 	vl_screenFaded = false;
 }
 
@@ -813,6 +840,9 @@ void VL_ResizeScreen(int w, int h)
 
 bool vl_isFullScreen;
 bool vl_isAspectCorrected;
+int vl_aspectMode;
+const char *vl_aspectStrings[] = {"auto", "4:3", "as-is", "16:10", "16:9", "fit", 0};
+int vl_displayGameW = VL_EGAVGA_GFX_WIDTH;
 bool vl_isIntegerScaled;
 bool vl_hasOverscanBorder;
 int vl_swapInterval;
@@ -1057,25 +1087,89 @@ int vl_renderRgn_h;
 int vl_integerWidth;
 int vl_integerHeight;
 
+/* #103: widescreen game width for an aspect num:den, 200 lines of 1.2-tall EGA pixels
+ * (so 4:3 is 320). A multiple of 4, so the extra width splits into even halves and the
+ * 2-px EGA scroll grid of the centre lines up with the whole view. */
+static int VL_WideGameW(int num, int den)
+{
+	int w = (int)((240.0 * num / den) / 4.0 + 0.5) * 4;
+	if (w < VL_EGAVGA_GFX_WIDTH) w = VL_EGAVGA_GFX_WIDTH;
+	if (w > VL_WIDE_MAX_W) w = VL_WIDE_MAX_W;
+	return w;
+}
+
+void VL_GameRectX(int gameW, int *x, int *w)
+{
+	if (gameW >= vl_displayGameW)
+		return;
+	int nw = (int)((int64_t)*w * gameW / vl_displayGameW);
+	*x += (*w - nw) / 2;
+	*w = nw;
+}
+
 void VL_CalculateRenderRegions(int realW, int realH)
 {
-	if (vl_isAspectCorrected)
+	int aspNum = 0, aspDen = 1;
+	bool integer = vl_isIntegerScaled;
+	vl_displayGameW = VL_EGAVGA_GFX_WIDTH;
+	switch (vl_aspectMode)
 	{
-		/* HACK: Naturally, the ratio to compare to may be 4:3,
-		 * but we use the default window dimensions instead
-		 * (so 4:3 covers the contents without the overscan border).
-		 */
-		if (realW * VL_DEFAULT_WINDOW_HEIGHT(2) > realH * VL_DEFAULT_WINDOW_WIDTH(2)) // Wider than default ratio
+	case VL_Aspect_Auto:
+	case VL_Aspect_4x3:
+		if (vl_aspectMode == VL_Aspect_4x3 || vl_isAspectCorrected)
 		{
-			vl_fullRgn_w = realH * VL_DEFAULT_WINDOW_WIDTH(2) / VL_DEFAULT_WINDOW_HEIGHT(2);
+			/* HACK: Naturally, the ratio to compare to may be 4:3,
+			 * but we use the default window dimensions instead
+			 * (so 4:3 covers the contents without the overscan border).
+			 */
+			aspNum = VL_DEFAULT_WINDOW_WIDTH(2);
+			aspDen = VL_DEFAULT_WINDOW_HEIGHT(2);
+		}
+		break;
+	case VL_Aspect_AsIs:
+		integer = true;
+		/* fall through */
+	case VL_Aspect_16x10:
+		aspNum = 16; aspDen = 10;
+		break;
+	case VL_Aspect_16x9:
+		aspNum = 16; aspDen = 9;
+		break;
+	default: /* fit */
+		break;
+	}
+#ifdef WITH_RF_INTERP
+	/* #103: real widescreen. The region keeps its aspect and shows a wider game frame
+	 * (16:10 = 384, 16:9 = 428 game pixels); Fit shows as much as the window's shape
+	 * allows (4:3 .. 560 wide), letterboxed beyond that, never stretched. Whole-number
+	 * scaling would break the region's aspect, so it is not applied in these modes. */
+	if (vl_aspectMode == VL_Aspect_16x10 || vl_aspectMode == VL_Aspect_16x9)
+	{
+		vl_displayGameW = VL_WideGameW(aspNum, aspDen);
+		integer = false;
+	}
+	else if (vl_aspectMode == VL_Aspect_Fit && realW > 0 && realH > 0)
+	{
+		vl_displayGameW = VL_WideGameW(realW, realH);
+		/* the region's aspect is the frame's: 1.2-tall pixels, 200 lines */
+		aspNum = vl_displayGameW * 5;
+		aspDen = 200 * 6;
+		integer = false;
+	}
+#endif
+	if (aspNum)
+	{
+		if (realW * aspDen > realH * aspNum) // Wider than the wanted ratio
+		{
+			vl_fullRgn_w = realH * aspNum / aspDen;
 			vl_fullRgn_h = realH;
 			vl_fullRgn_x = (realW - vl_fullRgn_w) / 2;
 			vl_fullRgn_y = 0;
 		}
-		else // Thinner or equal to default ratio
+		else // Thinner or equal
 		{
 			vl_fullRgn_w = realW;
-			vl_fullRgn_h = realW * VL_DEFAULT_WINDOW_HEIGHT(2) / VL_DEFAULT_WINDOW_WIDTH(2);
+			vl_fullRgn_h = realW * aspDen / aspNum;
 			vl_fullRgn_x = 0;
 			vl_fullRgn_y = (realH - vl_fullRgn_h) / 2;
 		}
@@ -1088,8 +1182,7 @@ void VL_CalculateRenderRegions(int realW, int realH)
 		vl_fullRgn_y = 0;
 	}
 
-
-	if (vl_isIntegerScaled)
+	if (integer)
 	{
 		vl_fullRgn_w = CK_Cross_max((vl_fullRgn_w / VL_VGA_GFX_SCALED_WIDTH_PLUS_BORDER) * VL_VGA_GFX_SCALED_WIDTH_PLUS_BORDER, VL_VGA_GFX_SCALED_WIDTH_PLUS_BORDER);
 		vl_fullRgn_h = CK_Cross_max((vl_fullRgn_h / VL_VGA_GFX_SHRUNK_HEIGHT_PLUS_BORDER) * VL_VGA_GFX_SHRUNK_HEIGHT_PLUS_BORDER, VL_VGA_GFX_SHRUNK_HEIGHT_PLUS_BORDER);
@@ -1123,6 +1216,23 @@ void VL_CalculateRenderRegions(int realW, int realH)
 				VL_VGA_GFX_SCALED_TOPBORDER_HEIGHT + VL_VGA_GFX_SCALED_BOTTOMBORDER_HEIGHT);
 }
 
+/* #103: default window width for a scale: as wide as the aspect mode's region (16:10, 16:9),
+ * capped to the desktop, so a new window is not letterboxed. */
+int VL_DefaultWindowWidth(int scale, int desktopW)
+{
+	int w = VL_DEFAULT_WINDOW_WIDTH(scale);
+#ifdef WITH_RF_INTERP
+	if (vl_aspectMode == VL_Aspect_16x10 || vl_aspectMode == VL_Aspect_16x9)
+	{
+		int h = VL_DEFAULT_WINDOW_HEIGHT(scale);
+		w = (vl_aspectMode == VL_Aspect_16x9) ? h * 16 / 9 : h * 16 / 10;
+		if (desktopW > 0 && w > desktopW)
+			w = desktopW;
+	}
+#endif
+	return w;
+}
+
 int VL_CalculateDefaultWindowScale(int desktopW, int desktopH)
 {
 	int scale = 1;
@@ -1138,8 +1248,15 @@ int VL_CalculateDefaultWindowScale(int desktopW, int desktopH)
 	return scale;
 }
 
+#ifdef WITH_RF_INTERP
+void RFI_WideSceneEnd(void);
+#endif
+
 void VL_ClearScreen(int colour)
 {
+#ifdef WITH_RF_INTERP
+	RFI_WideSceneEnd(); /* #103: a full-screen text/menu screen replaces the game view */
+#endif
 	int screenWidth, screenHeight;
 	if (!vl_emuegavgaadapter.screen)
 		return;
@@ -1180,9 +1297,73 @@ void VL_SwapOnNextPresent()
 	vl_swapOnNextPresent = true;
 }
 
+#ifdef WITH_RF_INTERP
+bool RFI_PresentWideStill(void);
+void VL_FlipPageNoPresent(void);
+#endif
+
 void VL_Present()
 {
 	vl_lastFrameTime = SD_GetTimeCount();
+#ifdef WITH_RF_INTERP
+	/* #103: during widescreen play, whatever is drawn on the 320-wide screen (dialogs, the
+	 * status window, fades) is shown over the wide view instead of a pillarboxed frame. */
+	if (RFI_PresentWideStill())
+	{
+		/* the page flip the backend's present would have done (double-buffered sdl2gl) */
+		if (vl_swapOnNextPresent)
+			VL_FlipPageNoPresent();
+		vl_swapOnNextPresent = false;
+		return;
+	}
+#endif
 	vl_currentBackend->present(vl_emuegavgaadapter.screen, vl_scrollXpixels, vl_scrollYpixels, !vl_swapOnNextPresent);
 	vl_swapOnNextPresent = false;
+}
+
+// keen456-decomp #75
+// Debug-only per-frame dump of the vanilla renderer's visible 320x200 game
+// view, as EGA palette indices 0-15, row-major. Appends exactly 64000 bytes
+// to the file named by OMNI_DEBUG_FRAMES. No effect when that is unset.
+static FILE *rf_debugFrameFile = NULL;
+
+static void RF_DebugDumpFrameClose(void)
+{
+	if (rf_debugFrameFile)
+	{
+		fclose(rf_debugFrameFile);
+		rf_debugFrameFile = NULL;
+	}
+}
+
+void RF_DebugDumpFrame(void)
+{
+	static bool checked = false;
+
+	if (!checked)
+	{
+		checked = true;
+		const char *path = getenv("OMNI_DEBUG_FRAMES");
+		if (path && path[0])
+		{
+			rf_debugFrameFile = fopen(path, "wb");
+			if (rf_debugFrameFile)
+				atexit(RF_DebugDumpFrameClose);
+		}
+	}
+	if (!rf_debugFrameFile)
+		return;
+
+	// The backend presents the 320x200 source rect starting at the current
+	// scroll origin (see VL_Present / VL_SDL2_Present), so that is the region
+	// the player actually sees.
+	const int sx = VL_GetScrollX();
+	const int sy = VL_GetScrollY();
+	uint8_t row[VL_EGAVGA_GFX_WIDTH];
+	for (int y = 0; y < VL_EGAVGA_GFX_HEIGHT; ++y)
+	{
+		for (int x = 0; x < VL_EGAVGA_GFX_WIDTH; ++x)
+			row[x] = (uint8_t)(vl_currentBackend->surfacePGet(vl_emuegavgaadapter.screen, sx + x, sy + y) & 0xF);
+		fwrite(row, 1, VL_EGAVGA_GFX_WIDTH, rf_debugFrameFile);
+	}
 }

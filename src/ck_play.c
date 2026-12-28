@@ -36,12 +36,18 @@ int AR_MapSongAfterZiggurat(void);
 #include "id_fs.h"
 #include "id_in.h"
 #include "id_rf.h"
+#ifdef WITH_RF_INTERP
+#include "rf_interp.h"
+#include "id_vl_filter.h"
+#include "id_cfg.h"
+#endif
 #include "id_sd.h"
 #include "id_us.h"
 #include "id_vl.h"
 #include "ck_config.h"
 #include "ck_def.h"
 #include "ck_ep.h"
+#include "ck_fix.h"
 #include "ck_game.h"
 
 #include "ck_act.h"
@@ -75,6 +81,190 @@ int ck_activeX0Tile;
 int ck_activeY0Tile;
 int ck_activeX1Tile;
 int ck_activeY1Tile;
+
+/* keen456-omnispeak-fork #103: menus and help screens opened from the play loop are 320 wide
+ * (pillarboxed), not drawn over the frozen wide view. */
+static bool ck_wideMenuWasPlay;
+static void CK_WideMenuBegin(void)
+{
+	ck_wideMenuWasPlay = rf_widePlay;
+	rf_widePlay = false;
+#ifdef WITH_RF_INTERP
+	RFI_WideSceneEnd();
+#endif
+}
+static void CK_WideMenuEnd(void)
+{
+	rf_widePlay = ck_wideMenuWasPlay;
+}
+
+/* keen456-omnispeak-fork #103: the horizontal tile span the sim treats as "on screen" (actor
+ * wake-up and sleep, CK_ObjectVisible, Keen's shots). Vanilla: the 320-px camera window,
+ * [scroll tile, scroll tile + 20]. With the 'widescreen' fix active (never in demos or dumps)
+ * and a wide display: the part of the wider view that shows the map, see RF_WideViewLeft. */
+void CK_ViewTilesX(int *x0, int *x1)
+{
+	int w = RF_ViewWidth();
+	if (w == 320)
+	{
+		*x0 = RF_UnitToTile(rf_scrollXUnit);
+		*x1 = RF_UnitToTile(rf_scrollXUnit) + RF_PixelToTile(320);
+		return;
+	}
+	int bandL, bandR;
+	int left = RF_WideViewLeft(rf_scrollXUnit, w, rf_scrollXUnit, &bandL, &bandR);
+	int right = left + RF_PixelToUnit(w);
+	*x0 = RF_UnitToTile(CK_Cross_max(left, bandL));
+	*x1 = RF_UnitToTile(CK_Cross_min(right, bandR));
+}
+
+/* keen456-omnispeak-fork #106: the vertical span, the same way. Vanilla: [scroll tile, scroll
+ * tile + 13] (a 208-px window). With the 'zoom' fix active (never in demos or dumps) and a
+ * zoomed-out view: the part of the taller view that shows the map, see RF_WideViewTop. */
+void CK_ViewTilesY(int *y0, int *y1)
+{
+	int h = RF_ViewHeight();
+	if (h == 200)
+	{
+		*y0 = RF_UnitToTile(rf_scrollYUnit);
+		*y1 = RF_UnitToTile(rf_scrollYUnit) + RF_PixelToTile(208);
+		return;
+	}
+	int bandT, bandB;
+	int top = RF_WideViewTop(rf_scrollYUnit, h, rf_scrollYUnit, &bandT, &bandB);
+	int bottom = top + RF_PixelToUnit(h);
+	*y0 = RF_UnitToTile(CK_Cross_max(top, bandT));
+	*y1 = RF_UnitToTile(CK_Cross_min(bottom, bandB));
+}
+
+static void CK_UpdateActiveLimits(void)
+{
+	int x0, x1, y0, y1;
+	CK_ViewTilesX(&x0, &x1);
+	CK_ViewTilesY(&y0, &y1); // keen456-omnispeak-fork #106
+	ck_activeX0Tile = CK_Cross_max(x0 - CK_INT(CK_activeLimit, DEFAULT_ACTIVE_LIMIT), 0);
+	ck_activeX1Tile = CK_Cross_max(x1 + CK_INT(CK_activeLimit, DEFAULT_ACTIVE_LIMIT), 0);
+	ck_activeY0Tile = CK_Cross_max(y0 - CK_INT(CK_activeLimit, DEFAULT_ACTIVE_LIMIT), 0);
+	ck_activeY1Tile = CK_Cross_max(y1 + CK_INT(CK_activeLimit, DEFAULT_ACTIVE_LIMIT), 0);
+}
+
+/* #106: the zoom level changed during play: the deactivation rectangle follows the new view at
+ * once (otherwise only when the camera next scrolls, and newly woken actors would go back to sleep). */
+void CK_ZoomChanged(void)
+{
+	CK_UpdateActiveLimits();
+}
+
+#ifdef WITH_RF_INTERP
+/* keen456-omnispeak-fork #106: in play, a plain V cycles the screen filter and a plain Z the zoom
+ * (vanilla, out 1, out 2), with a short label on screen. Only on the press, never with F10 held
+ * (F10+V / F10+Z are debug keys), and not if the key is bound to a game control. Text entry
+ * (US_LineInput, menus) runs its own loops and never gets here. */
+static bool CK_KeyIsBound(IN_ScanCode sc)
+{
+	for (int i = 0; i < in_key_button_controls + in_key_direction_controls; ++i)
+		if (*in_key_controls[i] == sc)
+			return true;
+	return false;
+}
+
+/* #110 (Android): the Kotlin shell queues new zoom / camera / filter / pixels / brightness values
+ * from its UI thread (CK_QueueLiveSettings); the play loop applies them here, on the engine
+ * thread, once per frame. 0 = nothing queued. Layout: bit 31 valid, 0-1 zoom, 2-3 camera,
+ * 4-7 filter, 8-10 pixels, 11-13 brightness, 14-15 scanline style (#111). Zoom and camera follow the profile gating. */
+static unsigned int ck_liveSettings;
+void CK_QueueLiveSettings(int zoom, int camera, int filter, int pixels, int bright, int scanstyle)
+{
+	unsigned int v = 0x80000000u | ((unsigned)zoom & 3) | ((unsigned)camera & 3) << 2 | ((unsigned)filter & 15) << 4 |
+	                 ((unsigned)pixels & 7) << 8 | ((unsigned)bright & 7) << 11 | ((unsigned)scanstyle & 3) << 14;
+	__atomic_store_n(&ck_liveSettings, v, __ATOMIC_RELEASE);
+}
+
+static void CK_ApplyLiveSettings(void)
+{
+	unsigned int v = __atomic_exchange_n(&ck_liveSettings, 0, __ATOMIC_ACQUIRE);
+	if (!v)
+		return;
+	int zoom = v & 3, camera = (v >> 2) & 3, filter = (v >> 4) & 15, pixels = (v >> 8) & 7, bright = (v >> 11) & 7, scanstyle = (v >> 14) & 3;
+	if (CK_Fix_Enabled(CK_FIX_Zoom) && zoom < RF_ZOOM_LEVELS && zoom != rf_zoomLevel)
+	{
+		rf_zoomLevel = zoom;
+		CFG_SetConfigInt("zoom", zoom);
+		CK_ZoomChanged();
+	}
+	if (CK_Fix_Enabled(CK_FIX_CameraDeadzone) && camera < CK_CAMERA_LEVELS && camera != ck_cameraLevel)
+	{
+		ck_cameraLevel = camera;
+		CFG_SetConfigInt("camera", camera);
+	}
+	if (filter < VLF_Filter_Count)
+		VLF_SetFilter((VLF_Filter)filter);
+	if (pixels < VLF_Pixels_Count)
+		VLF_SetPixels((VLF_Pixels)pixels);
+	if (bright < VLF_Bright_Count)
+		VLF_SetBrightness(bright);
+	if (scanstyle < VLF_ScanStyle_Count)
+		VLF_SetScanStyle(scanstyle);
+}
+
+static void CK_DisplayHotKeys(void)
+{
+	CK_ApplyLiveSettings();
+	static bool vWas = true, zWas = true, cWas = true, bWas = true; /* a key held on entry is not a press */
+	static const char *cameraLabels[CK_CAMERA_LEVELS] = {"CAMERA: VANILLA", "CAMERA: SCALED", "CAMERA: LOOSE", "CAMERA: VERY LOOSE"};
+	static const char *filterLabels[VLF_Filter_Count] = {"FILTER: OFF", "FILTER: SCANLINES", "FILTER: CRT",
+		"FILTER: CURVED", "FILTER: RGB", "FILTER: SOFT"};
+	static const char *zoomLabels[RF_ZOOM_LEVELS] = {"ZOOM: VANILLA", "ZOOM OUT 1", "ZOOM OUT 2"};
+	bool f10 = IN_GetKeyState(IN_SC_F10);
+	bool v = IN_GetKeyState(IN_SC_V), z = IN_GetKeyState(IN_SC_Z);
+	if (v && !vWas && !f10 && !CK_KeyIsBound(IN_SC_V))
+	{
+		VLF_Filter next = (VLF_Filter)((VLF_GetFilter() + 1) % VLF_Filter_Count);
+		VLF_SetFilter(next);
+		CFG_SetConfigEnum("filter", vlf_filterStrings, next);
+		VLF_ShowLabel(filterLabels[next]);
+	}
+	if (z && !zWas && !f10 && !CK_KeyIsBound(IN_SC_Z))
+	{
+		if (!CK_Fix_Enabled(CK_FIX_Zoom))
+			VLF_ShowLabel("ZOOM: ENHANCED PROFILE ONLY");
+		else
+		{
+			rf_zoomLevel = (rf_zoomLevel + 1) % RF_ZOOM_LEVELS;
+			CFG_SetConfigInt("zoom", rf_zoomLevel);
+			CK_ZoomChanged();
+			VLF_ShowLabel(zoomLabels[rf_zoomLevel]);
+		}
+	}
+	/* #108: a plain C cycles the camera dead zone (vanilla, scaled, loose, very loose) */
+	bool c = IN_GetKeyState(IN_SC_C);
+	if (c && !cWas && !f10 && !CK_KeyIsBound(IN_SC_C))
+	{
+		if (!CK_Fix_Enabled(CK_FIX_CameraDeadzone))
+			VLF_ShowLabel("CAMERA: ENHANCED PROFILE ONLY");
+		else
+		{
+			ck_cameraLevel = (ck_cameraLevel + 1) % CK_CAMERA_LEVELS;
+			CFG_SetConfigInt("camera", ck_cameraLevel);
+			VLF_ShowLabel(cameraLabels[ck_cameraLevel]);
+		}
+	}
+	/* #109: a plain B cycles the filter brightness (off, low, medium, full, bright) */
+	static const char *brightLabels[VLF_Bright_Count] = {"BRIGHTNESS: OFF", "BRIGHTNESS: LOW", "BRIGHTNESS: MEDIUM", "BRIGHTNESS: FULL", "BRIGHTNESS: BRIGHT"};
+	bool b = IN_GetKeyState(IN_SC_B);
+	if (b && !bWas && !f10 && !CK_KeyIsBound(IN_SC_B))
+	{
+		int nb = (VLF_GetBrightness() + 1) % VLF_Bright_Count;
+		VLF_SetBrightness(nb);
+		CFG_SetConfigInt("filterbright2", nb);
+		VLF_ShowLabel(brightLabels[nb]);
+	}
+	vWas = v;
+	zWas = z;
+	cWas = c;
+	bWas = b;
+}
+#endif
 
 void CK_KeenCheckSpecialTileInfo(CK_object *obj);
 
@@ -392,6 +582,7 @@ void CK_ItemCheat()
 	VH_UpdateScreen();
 	
 	IN_WaitButton();
+	RF_ClockDiscontinuity(); // keen456-decomp #84 F1
 	RF_ForceRefresh();
 	ck_gameState.numShots = 99;
 	ck_gameState.numLives++;
@@ -903,6 +1094,19 @@ void CK_WallDebug()
 	RF_Reposition(rf_scrollXUnit, rf_scrollYUnit);
 }
 
+// keen456-omnispeak-fork #104: F10+H toggles X-ray (display only). Works in debug mode, and
+// without it when /XRAY was given (the web launcher's checkbox).
+static void CK_XrayKey(void)
+{
+	bool on = !CK_Fix_Enabled(CK_FIX_Xray);
+	RF_SetXray(on);
+	VL_FixRefreshBuffer();
+	US_CenterWindow(18, 3);
+	US_PrintCentered(on ? "X-ray ON" : "X-ray OFF");
+	VH_UpdateScreen();
+	IN_WaitButton();
+}
+
 bool CK_DebugKeys()
 {
 	// Border colour
@@ -1026,6 +1230,13 @@ bool CK_DebugKeys()
 
 		VH_UpdateScreen();
 		IN_WaitButton();
+		return true;
+	}
+
+	// X-ray (#104)
+	if (IN_GetKeyState(IN_SC_H) && game_in_progress)
+	{
+		CK_XrayKey();
 		return true;
 	}
 
@@ -1180,6 +1391,7 @@ void CK_CheckKeys()
 #endif
 	{
 		CK_ShowStatusWindow();
+		RF_ClockDiscontinuity(); // keen456-decomp #84 F1
 		RF_ForceRefresh(); // Reanimate the tiles
 		SD_SetLastTimeCount(SD_GetTimeCount());
 	}
@@ -1209,6 +1421,10 @@ void CK_CheckKeys()
 	}
 #endif
 
+#ifdef WITH_RF_INTERP
+	CK_DisplayHotKeys(); // keen456-omnispeak-fork #106
+#endif
+
 	// TODO: If Paused
 	if (in_Paused)
 	{
@@ -1218,6 +1434,7 @@ void CK_CheckKeys()
 		US_PrintCentered(in_PausedMessage);
 		VH_UpdateScreen();
 		IN_WaitButton();
+		RF_ClockDiscontinuity(); // keen456-decomp #84 F1
 		RF_ForceRefresh();
 		in_Paused = false;
 		in_PausedMessage = CK_STRING(ck_str_paused);
@@ -1232,7 +1449,9 @@ void CK_CheckKeys()
 	{
 		void KW_ShowGuide(void);
 		StopMusic();
+		CK_WideMenuBegin(); // keen456-omnispeak-fork #103
 		KW_ShowGuide();
+		CK_WideMenuEnd();
 		StartMusic(ck_gameState.currentLevel);
 
 		// Force scorebox redraw if it's enabled
@@ -1240,6 +1459,7 @@ void CK_CheckKeys()
 		{
 			ck_scoreBoxObj->user1 = ck_scoreBoxObj->user2 = ck_scoreBoxObj->user3 = ck_scoreBoxObj->user4 = -1;
 		}
+		RF_ClockDiscontinuity(); // keen456-decomp #84 F1
 		RF_ForceRefresh();
 	}
 #endif
@@ -1308,8 +1528,10 @@ void CK_CheckKeys()
 
 			VL_FixRefreshBuffer();
 			StopMusic();
+			CK_WideMenuBegin(); // keen456-omnispeak-fork #103
 			US_RunCards();
 			KW_FinishMenuActions();
+			CK_WideMenuEnd();
 
 			// RF_Reset();
 			StartMusic(ck_gameState.currentLevel);
@@ -1329,7 +1551,10 @@ void CK_CheckKeys()
 			if (ck_startingDifficulty)
 				ck_gameState.levelState = LS_ResetGame;
 			else if (!ck_startingSavedGame)
+			{
+				RF_ClockDiscontinuity(); // keen456-decomp #84 F1
 				RF_ForceRefresh();
+			}
 
 			if (load_game_error)
 			{
@@ -1364,6 +1589,14 @@ void CK_CheckKeys()
 	{
 		if (ck_debugActive && CK_DebugKeys())
 		{
+			RF_ClockDiscontinuity(); // keen456-decomp #84 F1
+			RF_ForceRefresh();
+			SD_SetLastTimeCount(SD_GetTimeCount());
+		}
+		else if (!ck_debugActive && rf_xrayAllowToggle && IN_GetKeyState(IN_SC_H) && game_in_progress)
+		{
+			CK_XrayKey(); // #104: /XRAY lets F10+H through without debug mode
+			RF_ClockDiscontinuity();
 			RF_ForceRefresh();
 			SD_SetLastTimeCount(SD_GetTimeCount());
 		}
@@ -2100,7 +2333,68 @@ extern int rf_scrollYUnit;
 
 // The intended y-coordinate of the bottom of the keen sprite
 // in pixels from the top of the screen.
-static uint16_t screenYpx;
+// keen456-omnispeak-fork #108: signed, as a zoomed-out camera can aim above the 200-line window.
+static int16_t screenYpx;
+
+/* keen456-omnispeak-fork #108: the camera dead zone. All values are in pixels of the vanilla
+ * 320x200 camera window (rf_scrollX/YUnit is its top left); a wider or taller view is centred
+ * on that window (RF_WideViewLeft/Top), so it spans [-ox, 320 + ox] x [-oy, 200 + oy].
+ *   x0, x1      Keen's posX is kept between these (vanilla 144..192)
+ *   y0, y1      his feet (clipRects.unitY2) between these, always (vanilla 32..168)
+ *   rest        the grounded feet height Keen is brought back to (vanilla 140)
+ *   g0, g1      level >= 2: grounded, the camera only moves when his feet leave this band
+ *               (vanilla: no band, it always eases them to 'rest' / the look position)
+ *   look0/1     looking up / down moves the feet target down to look1 / up to look0 (33..167) */
+typedef struct CK_CameraBand
+{
+	int x0, x1, y0, y1, rest, g0, g1, look0, look1;
+	bool band;
+} CK_CameraBand;
+
+int ck_cameraLevel = 1;
+
+static int CK_CameraLevel(void)
+{
+	return (ck_cameraLevel > 0 && ck_cameraLevel < CK_CAMERA_LEVELS && CK_FIX(CameraDeadzone)) ? ck_cameraLevel : 0;
+}
+
+static void CK_GetCameraBand(CK_CameraBand *b)
+{
+	int level = CK_CameraLevel();
+	int w = RF_ViewWidth(), h = RF_ViewHeight();
+	int ox = (w - 320) / 2, oy = (h - 200) / 2;
+	b->band = false;
+	switch (level)
+	{
+	default: // 0: vanilla, exactly
+		b->x0 = 144; b->x1 = 192; b->y0 = 32; b->y1 = 168;
+		b->rest = 140; b->look0 = 33; b->look1 = 167;
+		break;
+	case 1: // scaled: the vanilla numbers scaled about the window centre by the zoom (h / 200),
+		// so 1.0 (identical to vanilla) unzoomed, 1.25x and 1.5x zoomed out
+		b->x0 = 160 - 16 * h / 200; b->x1 = 160 + 32 * h / 200;
+		b->y0 = 100 - 68 * h / 200; b->y1 = 100 + 68 * h / 200;
+		b->rest = 100 + 40 * h / 200;
+		b->look0 = 100 - 67 * h / 200; b->look1 = 100 + 67 * h / 200;
+		break;
+	case 2: // loose: Keen roams the middle half of the view across, the middle ~30% up and down
+		b->x0 = -ox + w / 4 - 12; b->x1 = 320 + ox - w / 4 - 12;
+		b->y0 = -oy + 40; b->y1 = 200 + oy - h / 5; // falling: still see 3-4 tiles below him
+		b->rest = -oy + h * 70 / 100;
+		b->g0 = -oy + h * 45 / 100; b->g1 = -oy + h * 75 / 100;
+		b->look0 = -oy + 33; b->look1 = 200 + oy - 33;
+		b->band = true;
+		break;
+	case 3: // very loose: up to 2.5 tiles from the sides, 5 tiles from the top, h / 5 from the bottom
+		b->x0 = -ox + 40; b->x1 = 320 + ox - 40 - 24;
+		b->y0 = -oy + 32; b->y1 = 200 + oy - h / 5;
+		b->rest = -oy + h * 70 / 100;
+		b->g0 = -oy + 80; b->g1 = b->y1;
+		b->look0 = -oy + 33; b->look1 = 200 + oy - 33;
+		b->band = true;
+		break;
+	}
+}
 
 // Centre the camera on the given object.
 
@@ -2150,10 +2444,7 @@ void CK_CentreCamera(CK_object *obj)
 		RF_Reposition(screenX, screenY);
 
 	//TODO: This is 4 in Andy's disasm.
-	ck_activeX0Tile = CK_Cross_max(RF_UnitToTile(rf_scrollXUnit) - CK_INT(CK_activeLimit, DEFAULT_ACTIVE_LIMIT), 0);
-	ck_activeX1Tile = CK_Cross_max(RF_UnitToTile(rf_scrollXUnit) + RF_PixelToTile(320) + CK_INT(CK_activeLimit, DEFAULT_ACTIVE_LIMIT), 0);
-	ck_activeY0Tile = CK_Cross_max(RF_UnitToTile(rf_scrollYUnit) - CK_INT(CK_activeLimit, DEFAULT_ACTIVE_LIMIT), 0);
-	ck_activeY1Tile = CK_Cross_max(RF_UnitToTile(rf_scrollYUnit) + RF_PixelToTile(208) + CK_INT(CK_activeLimit, DEFAULT_ACTIVE_LIMIT), 0);
+	CK_UpdateActiveLimits(); // keen456-omnispeak-fork #103
 }
 
 /*
@@ -2211,10 +2502,7 @@ void CK_MapCamera(CK_object *keen)
 		 */
 
 		//TODO: This is 4 in Andy's disasm.
-		ck_activeX0Tile = CK_Cross_max(RF_UnitToTile(rf_scrollXUnit) - CK_INT(CK_activeLimit, DEFAULT_ACTIVE_LIMIT), 0);
-		ck_activeX1Tile = CK_Cross_max(RF_UnitToTile(rf_scrollXUnit) + RF_PixelToTile(320) + CK_INT(CK_activeLimit, DEFAULT_ACTIVE_LIMIT), 0);
-		ck_activeY0Tile = CK_Cross_max(RF_UnitToTile(rf_scrollYUnit) - CK_INT(CK_activeLimit, DEFAULT_ACTIVE_LIMIT), 0);
-		ck_activeY1Tile = CK_Cross_max(RF_UnitToTile(rf_scrollYUnit) + RF_PixelToTile(208) + CK_INT(CK_activeLimit, DEFAULT_ACTIVE_LIMIT), 0);
+		CK_UpdateActiveLimits(); // keen456-omnispeak-fork #103
 	}
 }
 
@@ -2229,6 +2517,8 @@ void CK_NormalCamera(CK_object *obj)
 	}
 
 	int16_t deltaX = 0, deltaY = 0; // in Units
+	CK_CameraBand cb; // keen456-omnispeak-fork #108: vanilla numbers unless the fix is on
+	CK_GetCameraBand(&cb);
 
 	//TODO: some unknown var must be 0
 	//This var is a "ScrollDisabled flag." If keen dies, it's set so he
@@ -2259,21 +2549,21 @@ void CK_NormalCamera(CK_object *obj)
 	}
 
 	// Keep keen's x-coord between 144-192 pixels
-	if (obj->posX < (rf_scrollXUnit + RF_PixelToUnit(144)))
-		deltaX = obj->posX - (rf_scrollXUnit + RF_PixelToUnit(144));
+	if (obj->posX < (rf_scrollXUnit + RF_PixelToUnit(cb.x0)))
+		deltaX = obj->posX - (rf_scrollXUnit + RF_PixelToUnit(cb.x0));
 
-	if (obj->posX > (rf_scrollXUnit + RF_PixelToUnit(192)))
-		deltaX = obj->posX - (rf_scrollXUnit + RF_PixelToUnit(192));
+	if (obj->posX > (rf_scrollXUnit + RF_PixelToUnit(cb.x1)))
+		deltaX = obj->posX - (rf_scrollXUnit + RF_PixelToUnit(cb.x1));
 
 	// Keen should be able to look up and down.
 	if (obj->currentAction == CK_ACTION(CK_ACT_keenLookUp2))
 	{
 		int16_t pxToMove;
-		if (screenYpx + SD_GetSpriteSync() > 167)
+		if (screenYpx + SD_GetSpriteSync() > cb.look1)
 		{
 			// Keen should never be so low on the screen that his
 			// feet are more than 167 px from the top.
-			pxToMove = 167 - screenYpx;
+			pxToMove = cb.look1 - screenYpx;
 		}
 		else
 		{
@@ -2286,11 +2576,11 @@ void CK_NormalCamera(CK_object *obj)
 	else if (obj->currentAction == CK_ACTION(CK_ACT_keenLookDown3))
 	{
 		int16_t pxToMove;
-		if (screenYpx - SD_GetSpriteSync() < 33)
+		if (screenYpx - SD_GetSpriteSync() < cb.look0)
 		{
 			// Keen should never be so high on the screen that his
 			// feet are fewer than 33 px from the top.
-			pxToMove = screenYpx - 33;
+			pxToMove = screenYpx - cb.look0;
 		}
 		else
 		{
@@ -2331,12 +2621,23 @@ void CK_NormalCamera(CK_object *obj)
 			obj->currentAction != CK_ACTION(CK_ACT_keenPull3) &&
 			obj->currentAction != CK_ACTION(CK_ACT_keenPull4))
 		{
-			deltaY += obj->deltaPosY;
+			bool aimAtFeet = false;
+			if (!cb.band)
+				deltaY += obj->deltaPosY;
+			else if (obj->currentAction != CK_ACTION(CK_ACT_keenLookUp2) &&
+				obj->currentAction != CK_ACTION(CK_ACT_keenLookDown3))
+			{
+				/* #108: a loose camera stays put while his feet are inside the grounded band,
+				 * and eases them back to its nearer edge (below) once they leave it */
+				int feetPx = RF_UnitToPixel(obj->clipRects.unitY2 - (rf_scrollYUnit + deltaY));
+				screenYpx = feetPx < cb.g0 ? cb.g0 : feetPx > cb.g1 ? cb.g1 : feetPx;
+				aimAtFeet = screenYpx == feetPx; // inside: no move at all (no pixel rounding)
+			}
 
 			//TODO: Something hideous
 			// TODO: Convert to 16-bit once the rest is converted
 			// (due to unsigned vs signed mess)
-			int cmpAmt = RF_PixelToUnit(screenYpx) + rf_scrollYUnit + deltaY;
+			int cmpAmt = aimAtFeet ? obj->clipRects.unitY2 : RF_PixelToUnit(screenYpx) + rf_scrollYUnit + deltaY;
 			if (cmpAmt != obj->clipRects.unitY2)
 			{
 				int oneDiff, otherDiff;
@@ -2379,15 +2680,15 @@ void CK_NormalCamera(CK_object *obj)
 	else
 	{
 		// Reset to 140px.
-		screenYpx = 140;
+		screenYpx = cb.rest;
 	}
 
 	// Scroll the screen to keep keen between 33 and 167 px.
-	if (obj->clipRects.unitY2 < (rf_scrollYUnit + deltaY + RF_PixelToUnit(32)))
-		deltaY += obj->clipRects.unitY2 - (rf_scrollYUnit + deltaY + RF_PixelToUnit(32));
+	if (obj->clipRects.unitY2 < (rf_scrollYUnit + deltaY + RF_PixelToUnit(cb.y0)))
+		deltaY += obj->clipRects.unitY2 - (rf_scrollYUnit + deltaY + RF_PixelToUnit(cb.y0));
 
-	if (obj->clipRects.unitY2 > (rf_scrollYUnit + deltaY + RF_PixelToUnit(168)))
-		deltaY += obj->clipRects.unitY2 - (rf_scrollYUnit + deltaY + RF_PixelToUnit(168));
+	if (obj->clipRects.unitY2 > (rf_scrollYUnit + deltaY + RF_PixelToUnit(cb.y1)))
+		deltaY += obj->clipRects.unitY2 - (rf_scrollYUnit + deltaY + RF_PixelToUnit(cb.y1));
 
 	//Don't scroll more than one tile's worth per frame.
 	if (deltaX || deltaY)
@@ -2408,10 +2709,7 @@ void CK_NormalCamera(CK_object *obj)
 		RF_SmoothScroll(deltaX, deltaY);
 
 		// Update the rectangle of active objects
-		ck_activeX0Tile = CK_Cross_max(RF_UnitToTile(rf_scrollXUnit) - CK_INT(CK_activeLimit, DEFAULT_ACTIVE_LIMIT), 0);
-		ck_activeX1Tile = CK_Cross_max(RF_UnitToTile(rf_scrollXUnit) + RF_PixelToTile(320) + CK_INT(CK_activeLimit, DEFAULT_ACTIVE_LIMIT), 0);
-		ck_activeY0Tile = CK_Cross_max(RF_UnitToTile(rf_scrollYUnit) - CK_INT(CK_activeLimit, DEFAULT_ACTIVE_LIMIT), 0);
-		ck_activeY1Tile = CK_Cross_max(RF_UnitToTile(rf_scrollYUnit) + RF_PixelToTile(208) + CK_INT(CK_activeLimit, DEFAULT_ACTIVE_LIMIT), 0);
+		CK_UpdateActiveLimits(); // keen456-omnispeak-fork #103
 	}
 }
 
@@ -2433,6 +2731,11 @@ void CK_PlayLoop()
 	ck_scrollDisabled = false;
 	ck_keenState.jumpWasPressed = ck_keenState.pogoWasPressed = ck_keenState.shootWasPressed = false;
 	game_in_progress = 1;
+	rf_widePlay = true; // keen456-omnispeak-fork #103
+	/* #106: the camera was centred (and the active rectangle set) before the view was wide or
+	 * zoomed out; never in vanilla, demos or dumps, where the view is always 320x200 */
+	if (RF_ViewWidth() != 320 || RF_ViewHeight() != 200)
+		CK_UpdateActiveLimits();
 	// If this is nonzero, the level will quit immediately.
 	ck_gameState.levelState = LS_Playing;
 
@@ -2461,12 +2764,17 @@ void CK_PlayLoop()
 		// Set, unset active objects.
 		for (CK_object *currentObj = ck_keenObj; currentObj; currentObj = currentObj->next)
 		{
+			/* keen456-omnispeak-fork #103: the 320-px window in vanilla. Per object, as before:
+			 * an earlier object's think (Keen at a door) can move the camera within this loop. */
+			int wakeX0, wakeX1, wakeY0, wakeY1;
+			CK_ViewTilesX(&wakeX0, &wakeX1);
+			CK_ViewTilesY(&wakeY0, &wakeY1); // #106: the 208-px window in vanilla
 
 			if (!currentObj->active &&
-				(currentObj->clipRects.tileX2 >= RF_UnitToTile(rf_scrollXUnit) - 1) &&
-				(currentObj->clipRects.tileX1 <= RF_UnitToTile(rf_scrollXUnit) + RF_PixelToTile(320) + 1) &&
-				(currentObj->clipRects.tileY1 <= RF_UnitToTile(rf_scrollYUnit) + RF_PixelToTile(208) + 1) &&
-				(currentObj->clipRects.tileY2 >= RF_UnitToTile(rf_scrollYUnit) - 1))
+				(currentObj->clipRects.tileX2 >= wakeX0 - 1) &&
+				(currentObj->clipRects.tileX1 <= wakeX1 + 1) &&
+				(currentObj->clipRects.tileY1 <= wakeY1 + 1) &&
+				(currentObj->clipRects.tileY2 >= wakeY0 - 1))
 			{
 				currentObj->active = OBJ_ACTIVE;
 				currentObj->visible = true;
@@ -2559,15 +2867,21 @@ void CK_PlayLoop()
 			{
 				switch (ck_currentEpisode->ep)
 				{
+#ifdef WITH_KEEN4
 				case EP_CK4:
 					ck_mapMiscFlagsCheck = &CK4_MapMiscFlagsCheck;
 					break;
+#endif
+#ifdef WITH_KEEN5
 				case EP_CK5:
 					ck_mapMiscFlagsCheck = &CK5_MapMiscFlagsCheck;
 					break;
+#endif
+#ifdef WITH_KEEN6
 				case EP_CK6:
 					ck_mapMiscFlagsCheck = &CK6_MapMiscFlagsCheck;
 					break;
+#endif
 				default:
 					//TODO: Maybe print a warning here?
 					break;
@@ -2717,5 +3031,6 @@ void CK_PlayLoop()
 		}
 	}
 	game_in_progress = 0;
+	rf_widePlay = false;
 	StopMusic();
 }

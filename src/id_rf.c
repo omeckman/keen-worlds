@@ -19,6 +19,9 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 //TODO: id_heads.h
 #include "id_rf.h"
+#ifdef WITH_RF_INTERP
+#include "rf_interp.h"
+#endif
 #include "id_ca.h"
 #include "id_mm.h"
 #include "id_ti.h"
@@ -29,6 +32,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "ck_cross.h"
 #include "ck_ep.h"
 #include "ck_play.h"
+#include "ck_fix.h"
 
 #include <stdbool.h>
 #include <stdio.h>
@@ -148,6 +152,11 @@ int rf_maxTics = 5;
 // Number of ticks per frame during demo record/playback.
 // Must be 3 (23Hz) for demo compatibility.
 int rf_demoTics = 3;
+
+// keen456-decomp #84 F1: set when an interruption (pause, menu, dialog, ...)
+// ended and the next RFL_CalcTics() should keep the game clock continuous
+// instead of charging the whole wall-clock time of the interruption.
+static bool rf_clockDiscontinuity = false;
 
 // Block dirty state
 #define RF_BUFFER_SIZE (RF_BUFFER_WIDTH_TILES * RF_BUFFER_HEIGHT_TILES)
@@ -588,7 +597,8 @@ void RFL_AnimateTiles()
 	{
 		rf_animTileTimers[i].timeToSwitch -= SD_GetSpriteSync();
 
-		if (rf_animTileTimers[i].timeToSwitch <= 0)
+		// DOS uses while here (ID_RF.C:944): several steps per refresh when tics > speed (keen456-decomp #95)
+		while (rf_animTileTimers[i].timeToSwitch <= 0)
 		{
 			if (rf_animTileTimers[i].tileNumber & 0x8000)
 			{
@@ -691,6 +701,13 @@ void RF_NewMap(void)
 
 	SD_SetLastTimeCount(SD_GetTimeCount());
 	SD_SetSpriteSync(1);
+
+#ifdef WITH_RF_INTERP
+	/* keen456-decomp #76: a level load/warp must not be interpolated: snap the
+	 * camera and sprites on the first composed frame of the new map. */
+	if (RFI_Enabled())
+		RFI_Reset();
+#endif
 }
 
 void RF_RenderTile16(int x, int y, int tile)
@@ -707,11 +724,107 @@ void RF_RenderTile16(int x, int y, int tile)
 	VL_UnmaskedToSurface(src, rf_tileBuffer, x * 16, y * 16, 16, 16);
 }
 
+/* keen456-omnispeak-fork #104: X-ray, display only.
+ *
+ * Hidden passages in Keen 4/5/6 are fore tiles with the high-priority bit (TI_ForeMisc & 0x80: drawn
+ * over sprites) and no collision on any side and no special meaning (misc is exactly 0x80, so poles,
+ * hazards and doors are left alone): Keen walks behind them unseen. With X-ray on they are drawn
+ * see-through. This path works in 16 palette colours, so "see-through" is a fixed dither: half the
+ * tile's pixels are left out (what is beneath shows: the background, and sprites in the fore pass),
+ * and half of the rest are recoloured in cyan shades as a faint tint. The interpolating compositor
+ * (rf_interp.c) blends in RGB instead.
+ *
+ * The 'xray' fix is marked as affecting the sim only so that it is forced off in demos and dumps;
+ * it never touches game state. The state the frame is drawn with (rf_xrayOn) only changes at the
+ * top of RF_Refresh, which then redraws the tile buffer, so the buffer and the fore pass agree. */
+bool rf_xrayAllowToggle;
+static bool rf_xrayOn;
+static volatile bool rf_xrayToggleReq;
+
+bool RF_XrayOn(void)
+{
+	return rf_xrayOn;
+}
+
+bool RF_IsXrayTile(int tile)
+{
+	return tile && TI_ForeMisc(tile) == 0x80 && !TI_ForeTop(tile) && !TI_ForeBottom(tile) &&
+		!TI_ForeLeft(tile) && !TI_ForeRight(tile);
+}
+
+void RF_SetXray(bool on)
+{
+	CK_Fix_SetEnabled(CK_FIX_Xray, on);
+}
+
+void RF_ToggleXray(void)
+{
+	rf_xrayToggleReq = true;
+}
+
+static void RFL_UpdateXray(void)
+{
+	if (rf_xrayToggleReq)
+	{
+		rf_xrayToggleReq = false;
+		RF_SetXray(!CK_Fix_Enabled(CK_FIX_Xray));
+	}
+	bool on = CK_FIX(Xray);
+	if (on == rf_xrayOn)
+		return;
+	rf_xrayOn = on;
+	RF_Reposition(rf_scrollXUnit, rf_scrollYUnit); // redraw the tile buffer
+}
+
+/* The see-through copy of a masked tile (planes: mask, then colour bits 0-3; a set mask bit is
+ * transparent). Pixels where x+y is odd are dropped; of the rest, those on odd rows are tinted. */
+int RF_XrayTint(int colour)
+{
+	static const uint8_t tint[16] = {0, 3, 3, 3, 3, 3, 3, 11, 3, 11, 11, 11, 11, 11, 11, 15};
+	return tint[colour & 15];
+}
+
+static void *RFL_XrayTile16m(int tile)
+{
+	static uint8_t out[5 * 32];
+	const uint8_t *m = (const uint8_t *)CA_GetGrChunk(ca_gfxInfoE.offTiles16m, tile, "Tile16m", true);
+	if (!m)
+		return NULL;
+	memset(out, 0, sizeof(out));
+	for (int y = 0; y < 16; ++y)
+		for (int x = 0; x < 16; ++x)
+		{
+			int off = (y * 16 + x) >> 3, bit = 1 << (7 - ((y * 16 + x) & 7));
+			if ((m[off] & bit) || ((x + y) & 1))
+			{
+				out[off] |= bit;
+				continue;
+			}
+			int px = ((m[off + 128] & bit) ? 8 : 0) | ((m[off + 96] & bit) ? 4 : 0) |
+				((m[off + 64] & bit) ? 2 : 0) | ((m[off + 32] & bit) ? 1 : 0);
+			if (y & 1)
+				px = RF_XrayTint(px);
+			for (int p = 0; p < 4; ++p)
+				if (px & (1 << p))
+					out[off + 32 * (p + 1)] |= bit;
+		}
+	return out;
+}
+
+static void *RFL_ForeTileChunk(int tile)
+{
+	if (rf_xrayOn && RF_IsXrayTile(tile))
+		return RFL_XrayTile16m(tile);
+	return CA_GetGrChunk(ca_gfxInfoE.offTiles16m, tile, "Tile16m", true);
+}
+
 void RF_RenderTile16m(int x, int y, int tile)
 {
 	if (!tile)
 		return;
-	VL_MaskedBlitToSurface(CA_GetGrChunk(ca_gfxInfoE.offTiles16m, tile, "Tile16m", true), rf_tileBuffer, x * 16, y * 16, 16, 16);
+	void *src = RFL_ForeTileChunk(tile);
+	if (src)
+		VL_MaskedBlitToSurface(src, rf_tileBuffer, x * 16, y * 16, 16, 16);
 }
 
 void RF_ForceRefresh(void)
@@ -719,6 +832,13 @@ void RF_ForceRefresh(void)
 	RF_Reposition(rf_scrollXUnit, rf_scrollYUnit);
 	RF_Refresh();
 	RF_Refresh();
+}
+
+// keen456-decomp #84 F1: mark that an interruption just ended, so the next
+// RFL_CalcTics() continues the game clock rather than jumping over the pause.
+void RF_ClockDiscontinuity(void)
+{
+	rf_clockDiscontinuity = true;
 }
 
 /*
@@ -836,8 +956,9 @@ void RFL_RenderForeTiles()
 				continue;
 			if (!(TI_ForeMisc(tile) & 0x80))
 				continue;
-			VL_MaskedBlitToScreen(CA_GetGrChunk(ca_gfxInfoE.offTiles16m, tile, "Tile16m", true),
-				RF_TileToPixel(stx - scrollXtile), RF_TileToPixel(sty - scrollYtile), 16, 16);
+			void *src = RFL_ForeTileChunk(tile); // #104: see-through with X-ray
+			if (src)
+				VL_MaskedBlitToScreen(src, RF_TileToPixel(stx - scrollXtile), RF_TileToPixel(sty - scrollYtile), 16, 16);
 		}
 	}
 }
@@ -1023,6 +1144,23 @@ void RFL_SmoothScrollLimit(int scrollXdelta, int scrollYdelta)
 
 void RFL_CalcTics()
 {
+	// keen456-decomp #84 F1: if an interruption (pause, menu, dialog, ...) just
+	// ended, continue the game clock as if only rf_minTics had passed, so the
+	// first frame back does not charge the whole wall-clock pause. Demos use the
+	// deterministic branch below and must stay untouched (same in_demoState test).
+	if (rf_clockDiscontinuity)
+	{
+		rf_clockDiscontinuity = false;
+		if (CK_FIX(ClockContinuity) && in_demoState == IN_Demo_Off)
+		{
+			uint32_t newTime = (uint32_t)SD_GetLastTimeCount() + rf_minTics;
+			SD_SetTimeCount(newTime);
+			SD_SetSpriteSync(rf_minTics);
+			SD_SetLastTimeCount(newTime);
+			return;
+		}
+	}
+
 	uint32_t inctime;
 	if ((uint32_t)SD_GetLastTimeCount() > SD_GetTimeCount())
 		SD_SetTimeCount(SD_GetLastTimeCount());
@@ -1059,8 +1197,23 @@ void RFL_CalcTics()
 	// (Which could cause the physics to be pretty broken.)
 	if (SD_GetSpriteSync() > rf_maxTics)
 	{
-		SD_SetTimeCount(SD_GetTimeCount() - (SD_GetSpriteSync() - rf_maxTics));
-		SD_SetSpriteSync(rf_maxTics);
+		if (CK_FIX(StallChargeOnce))
+		{
+			// keen456-decomp #84 F2: charge the clipped time once instead of twice:
+			// leave TimeCount alone and let the next frame measure from the clipped
+			// point. Carry at most rf_maxTics over, so a long stall (window drag,
+			// breakpoint) cannot turn into a burst of catch-up frames.
+			int excess = SD_GetSpriteSync() - rf_maxTics;
+			if (excess > rf_maxTics)
+				excess = rf_maxTics;
+			SD_SetLastTimeCount(SD_GetLastTimeCount() - excess);
+			SD_SetSpriteSync(rf_maxTics);
+		}
+		else
+		{
+			SD_SetTimeCount(SD_GetTimeCount() - (SD_GetSpriteSync() - rf_maxTics));
+			SD_SetSpriteSync(rf_maxTics);
+		}
 	}
 }
 
@@ -1286,6 +1439,12 @@ void RF_AddSpriteDraw(RF_SpriteDrawEntry **drawEntry, int unitX, int unitY, int 
 	}
 
 	RF_SpriteDrawEntry *sde = *drawEntry;
+#ifdef WITH_RF_INTERP
+	bool rfiFresh = false;
+	/* vanilla must not run interpolation code (keen456-decomp #75) */
+	if (RFI_Enabled())
+		rfiFresh = (sde == NULL);
+#endif
 
 	if (sde)
 	{
@@ -1360,6 +1519,11 @@ void RF_AddSpriteDraw(RF_SpriteDrawEntry **drawEntry, int unitX, int unitY, int 
 	sde->updateCount = VL_GetNumBuffers();
 
 	sde->shift = shift;
+#ifdef WITH_RF_INTERP
+	/* vanilla must not run interpolation code (keen456-decomp #75) */
+	if (RFI_Enabled())
+		RFI_NoteSprite(sde, unitX, unitY, rfiFresh);
+#endif
 
 	*drawEntry = sde;
 }
@@ -1540,8 +1704,164 @@ void RFL_UpdateTiles()
 #endif
 }
 
+/* keen456-omnispeak-fork #103: widescreen.
+ *
+ * The camera (rf_scrollXUnit) and this refresh manager stay exactly vanilla: a 320-px port.
+ * The wider view is composed by rf_interp.c around it. RF_ViewWidth() is how wide the view is
+ * (320 unless the 'widescreen' fix is active during play and the display is wide), and
+ * RF_WideViewLeft() places it: centred on the 320-px camera window, but never past a scroll
+ * block (the map's 2-tile border included), so it shows nothing vanilla would not scroll to.
+ * The band [bandL, bandR) between the nearest blocks outside the camera window is what may be
+ * shown; when it is narrower than the view, the view is centred on it and the rest is black.
+ * Both are pure functions of the camera and the map, so the sim (actor wake range, see
+ * CK_ViewTilesX) and the presentation agree on what is on screen. */
+bool rf_widePlay;
+
+/* keen456-omnispeak-fork #106: zoom out. Level 1 and 2 show 1.25x and 1.5x the view in both
+ * directions (320x200 -> 400x250 -> 480x300; 16:9 428 -> 536 -> 644 wide), scaled down into the
+ * same window. Like widescreen it is composed by rf_interp.c around the vanilla camera and needs
+ * the 'zoom' fix (a sim fix: actors wake across the whole view, so it is off in demos/dumps). */
+int rf_zoomLevel;
+
+static bool RFL_ZoomActive(void)
+{
+#ifdef WITH_RF_INTERP
+	return rf_widePlay && rf_zoomLevel > 0 && rf_zoomLevel < RF_ZOOM_LEVELS && CK_FIX(Zoom);
+#else
+	return false;
+#endif
+}
+
+int RF_ViewWidth(void)
+{
+	int w = 320;
+#ifdef WITH_RF_INTERP
+	if (rf_widePlay && vl_displayGameW > 320 && CK_FIX(Widescreen))
+		w = vl_displayGameW;
+	/* a multiple of 4, rounded up: the extra width splits into even halves (the 2-px grid) */
+	if (RFL_ZoomActive())
+		w = (w * (4 + rf_zoomLevel) + 15) / 16 * 4;
+#endif
+	return w;
+}
+
+int RF_ViewHeight(void)
+{
+	return RFL_ZoomActive() ? 200 * (4 + rf_zoomLevel) / 4 : 200;
+}
+
+int RF_WideViewLeft(int camXUnit, int viewWPx, int bandCamXUnit, int *bandLUnit, int *bandRUnit)
+{
+	/* The band comes from bandCamXUnit, the real (sim) camera, which never overlaps a block;
+	 * camXUnit may be a displayed camera that overshoots it (camera-smoothing), and is only
+	 * clamped into the band. Taking the band from the overshooting camera loses the block it
+	 * overshot, and the view jumped into the map border for a few frames (#103 follow-up). */
+	int camR = bandCamXUnit + RF_PixelToUnit(320);
+	int bandL = 0, bandR = RF_TileToUnit(rf_mapWidthTiles);
+	for (int i = 0; i < rf_numHorzScrollBlocks; ++i)
+	{
+		int b = RF_TileToUnit(rf_horzScrollBlocks[i]);
+		if (b + RF_TileToUnit(1) <= bandCamXUnit && b + RF_TileToUnit(1) > bandL)
+			bandL = b + RF_TileToUnit(1);
+		if (b >= camR && b < bandR)
+			bandR = b;
+	}
+	int w = RF_PixelToUnit(viewWPx), left;
+	if (bandR - bandL >= w)
+	{
+		left = camXUnit - (w - RF_PixelToUnit(320)) / 2;
+		if (left < bandL) left = bandL;
+		if (left > bandR - w) left = bandR - w;
+	}
+	else
+		left = (bandL + bandR - w) / 2;
+	if (bandLUnit) *bandLUnit = bandL;
+	if (bandRUnit) *bandRUnit = bandR;
+	return left;
+}
+
+/* #106: the vertical counterpart of RF_WideViewLeft, for a view viewHPx lines tall: its top edge,
+ * centred on the 200-line camera window, kept between the vertical scroll blocks (and the map
+ * edges) around the real camera bandCamYUnit; centred on that band when the band is shorter.
+ * For viewHPx == 200 this is exactly RF_ClampViewTop. */
+int RF_WideViewTop(int camYUnit, int viewHPx, int bandCamYUnit, int *bandTUnit, int *bandBUnit)
+{
+	int camB = bandCamYUnit + RF_PixelToUnit(200);
+	int bandT = 0, bandB = RF_TileToUnit(rf_mapHeightTiles);
+	for (int i = 0; i < rf_numVertScrollBlocks; ++i)
+	{
+		int b = RF_TileToUnit(rf_vertScrollBlocks[i]);
+		if (b + RF_TileToUnit(1) <= bandCamYUnit && b + RF_TileToUnit(1) > bandT)
+			bandT = b + RF_TileToUnit(1);
+		if (b >= camB && b < bandB)
+			bandB = b;
+	}
+	int h = RF_PixelToUnit(viewHPx), top;
+	if (bandB - bandT >= h)
+	{
+		top = camYUnit - (h - RF_PixelToUnit(200)) / 2;
+		if (top > bandB - h) top = bandB - h;
+		if (top < bandT) top = bandT;
+	}
+	else
+		top = (bandT + bandB - h) / 2;
+	if (bandTUnit) *bandTUnit = bandT;
+	if (bandBUnit) *bandBUnit = bandB;
+	return top;
+}
+
+/* #103 follow-up, presentation only: clamp a displayed camera Y (camYUnit) so the 200-line view
+ * stays between the vertical scroll blocks around the real camera (bandCamYUnit). The sim camera
+ * itself always satisfies this, so only an overshooting displayed camera is moved. */
+int RF_ClampViewTop(int camYUnit, int bandCamYUnit)
+{
+	int camB = bandCamYUnit + RF_PixelToUnit(200);
+	int bandT = 0, bandB = RF_TileToUnit(rf_mapHeightTiles);
+	for (int i = 0; i < rf_numVertScrollBlocks; ++i)
+	{
+		int b = RF_TileToUnit(rf_vertScrollBlocks[i]);
+		if (b + RF_TileToUnit(1) <= bandCamYUnit && b + RF_TileToUnit(1) > bandT)
+			bandT = b + RF_TileToUnit(1);
+		if (b >= camB && b < bandB)
+			bandB = b;
+	}
+	if (camYUnit > bandB - RF_PixelToUnit(200)) camYUnit = bandB - RF_PixelToUnit(200);
+	if (camYUnit < bandT) camYUnit = bandT;
+	return camYUnit;
+}
+
+/* #103, presentation only: the tile to draw at (tileX, tileY) of a plane (0 back, 1 fore). RF
+ * writes animated tiles into the map plane only while they are inside its 21x14 port, so a
+ * wider view would show frozen animations at its sides; take the frame from the animation's
+ * timer instead (the info plane points at it, see RF_MarkTileGraphics). Inside the port the
+ * map plane already holds that frame, so the result is the same. */
+int RF_DisplayTileAt(int tileX, int tileY, int plane)
+{
+	int tile = CA_TileAtPos(tileX, tileY, plane);
+	bool anim = plane ? (TI_ForeAnimTile(tile) && TI_ForeAnimTime(tile)) : (TI_BackAnimTile(tile) && TI_BackAnimTime(tile));
+	if (!anim)
+		return tile;
+	int idx = RFL_ConvertAnimTileTimer16BitOffsetToIndex(CA_TileAtPos(tileX, tileY, 2));
+	if (idx < 0 || idx >= rf_numAnimTileTimers)
+		return tile;
+	int cur = rf_animTileTimers[idx].tileNumber & 0x7fff;
+	/* the info plane may hold something else (a spawn code): only trust a timer of this chain */
+	int t = tile;
+	for (int i = 0; i < RF_MAX_ANIM_LOOP; ++i)
+	{
+		if (t == cur)
+			return cur;
+		int step = plane ? TI_ForeAnimTile(t) : TI_BackAnimTile(t);
+		if (!step)
+			break;
+		t += step;
+	}
+	return tile;
+}
+
 void RF_Refresh()
 {
+	RFL_UpdateXray(); // #104
 	RFL_AnimateTiles();
 
 #ifdef ALWAYS_REDRAW
@@ -1565,8 +1885,29 @@ void RF_Refresh()
 
 	// 0xef for the X-direction to match EGA keen's 2px horz scrolling.
 	VL_SetScrollCoords(RF_UnitToPixel(rf_scrollXUnit & 0xef), RF_UnitToPixel(rf_scrollYUnit & 0xff));
+#ifdef WITH_RF_INTERP
+	// Display-rate interpolation replaces VL_SwapOnNextPresent + VL_Present + RFL_CalcTics.
+	// keen456-decomp #77: a draw hook (the Enter-key status window) paints straight onto the
+	// screen surface, which the interpolating compositor never reads (it builds frames from the
+	// map). While a hook is active, present the vanilla frame instead; RFI_Frame resyncs after.
+	if (RFI_Enabled() && !rf_drawFunc)
+	{
+		RFI_Frame();
+		return;
+	}
+	if (RFI_Enabled())
+		RFI_Reset();
+#endif
 	VL_SwapOnNextPresent();
 	VL_Present();
+
+#ifdef WITH_RF_INTERP
+	// keen456-decomp #75: only dump the vanilla (non-interpolated) frame.
+	if (!RFI_Enabled())
+		RF_DebugDumpFrame();
+#else
+	RF_DebugDumpFrame();
+#endif
 
 	RFL_CalcTics();
 }
