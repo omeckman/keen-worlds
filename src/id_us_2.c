@@ -387,7 +387,9 @@ void USL_DrawCard()
 void US_DrawCards()
 {
 	// Draw the watch screen and the active card
-	if (us_currentCard->items || us_currentCard->gfxChunk)
+	// KEEN WORLDS: there is none yet if the menu was never opened, e.g. when
+	// quicksaving right after /TEDLEVEL
+	if (us_currentCard && (us_currentCard->items || us_currentCard->gfxChunk))
 	{
 		KW_DrawWatch(true);
 		USL_DrawCard();
