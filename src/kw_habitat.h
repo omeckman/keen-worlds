@@ -7,6 +7,7 @@ Licensed under the GNU GPL v2 or later, like the rest of Omnispeak.
 #define KW_HABITAT_H
 
 #include <stdbool.h>
+#include "kw_art.h"
 
 // Called after a level's objects have spawned: if the level is completed,
 // remove the enemies (and story triggers) and spawn any residents.
@@ -56,7 +57,6 @@ void KW_GetLevelEntry(int *tileX, int *tileY, int *fromDirection);
 bool KW_IsDeadlyTileHarmless(void);
 
 struct CK_object;
-struct KW_Art;
 // Border Village's tavern art (for /KWTEST): boards on the door (before);
 // the bar with the barmaid, furniture and the creator's portrait (after).
 extern const struct KW_Art kw_innArt, kw_signArt, kw_tavernBoardsArt, kw_tavernBarArt, kw_tavernFurnitureArt, kw_portraitArt;

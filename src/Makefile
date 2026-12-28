@@ -475,15 +475,16 @@ all: $(OUTBIN) binfiles batfiles shellfiles
 # The optional shipboard originals run in a separate native SDL2 process.
 # Keep its complete matching source in the same tree as the main engine.
 ifneq ($(filter sdl2 sdl2sw sdl2gl sdl2vk,$(RENDERER)),)
+COMPANION_ENV = $(if $(findstring win,$(PLATFORM)),KW_WINDOWS_CC="$(BINPREFIX)gcc" KW_WINDOWS_SDL="$(SDL_DIR)")
 ARCADE_SOURCES := $(shell find ../third_party/chocolate-keen -type f)
 all: $(BINDIR)/keen-vorticons$(EXE_EXT)
-$(BINDIR)/keen-vorticons$(EXE_EXT): ../kwtools/kw_arcade_build.sh $(ARCADE_SOURCES)
-	sh ../kwtools/kw_arcade_build.sh "$@" $(if $(findstring win,$(PLATFORM)),windows,native)
+$(BINDIR)/keen-vorticons$(EXE_EXT): ../kwtools/kw_arcade_build.sh $(ARCADE_SOURCES) | $(SDL_DIR)
+	$(COMPANION_ENV) sh ../kwtools/kw_arcade_build.sh "$@" $(if $(findstring win,$(PLATFORM)),windows,native)
 # Keen Dreams Gold Edition, offered at the bunk: also its own native process.
 DREAMSGOLD_SOURCES := $(shell find ../third_party/keen-dreams-gold -type f) opl/dbopl.c
 all: $(BINDIR)/keen-dreams-gold$(EXE_EXT)
-$(BINDIR)/keen-dreams-gold$(EXE_EXT): ../kwtools/kw_dreams_gold_build.sh $(DREAMSGOLD_SOURCES)
-	sh ../kwtools/kw_dreams_gold_build.sh "$@" $(if $(findstring win,$(PLATFORM)),windows,native)
+$(BINDIR)/keen-dreams-gold$(EXE_EXT): ../kwtools/kw_dreams_gold_build.sh $(DREAMSGOLD_SOURCES) | $(SDL_DIR)
+	$(COMPANION_ENV) sh ../kwtools/kw_dreams_gold_build.sh "$@" $(if $(findstring win,$(PLATFORM)),windows,native)
 endif
 
 help:

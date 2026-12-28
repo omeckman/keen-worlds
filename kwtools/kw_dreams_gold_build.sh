@@ -9,10 +9,16 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$(dirname "$out")"
 if [ "$platform" = windows ]; then
- toolchain=${KW_TOOLCHAIN:-$(dirname "$repo")/toolchain}
- cc=$(find "$toolchain" -path '*/bin/x86_64-w64-mingw32-gcc' -print -quit)
- sdl=$(find "$toolchain" -path '*/x86_64-w64-mingw32/bin/sdl2-config' -print -quit)
- sdlprefix=$(dirname "$(dirname "$sdl")")
+ # src/Makefile names its own compiler and SDL2 folder; kw_package.sh has both
+ # in the toolchain folder.
+ cc=${KW_WINDOWS_CC:-}
+ sdlprefix=${KW_WINDOWS_SDL:-}
+ if [ -z "$cc" ] || [ -z "$sdlprefix" ]; then
+  toolchain=${KW_TOOLCHAIN:-$(dirname "$repo")/toolchain}
+  cc=$(find "$toolchain" -path '*/bin/x86_64-w64-mingw32-gcc' -print -quit)
+  sdl=$(find "$toolchain" -path '*/x86_64-w64-mingw32/bin/sdl2-config' -print -quit)
+  sdlprefix=$(dirname "$(dirname "$sdl")")
+ fi
  cflags="-I$sdlprefix/include -I$sdlprefix/include/SDL2 -D_REENTRANT -DSDL_MAIN_HANDLED"
  libs="-L$sdlprefix/lib -static -lmingw32 -lSDL2main -lSDL2 -lm -ldinput8 -ldxguid -ldxerr8 -luser32 -lgdi32 -lwinmm -limm32 -lole32 -loleaut32 -lshell32 -lsetupapi -lversion -luuid"
 else

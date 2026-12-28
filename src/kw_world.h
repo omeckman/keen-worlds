@@ -11,6 +11,8 @@ Licensed under the GNU GPL v2 or later, like the rest of Omnispeak.
 
 #include "id_fs.h"
 
+struct CK_object;
+
 // One config file (settings and the high-score table) and one set of save
 // slots for all worlds, instead of CONFIG.CKx and SAVEGAM?.CKx per episode.
 #define KW_CONFIG_FILE "KWORLDS.CFG"
@@ -161,7 +163,6 @@ bool KW_IsInShipLevel(void);
 
 // Called when map-Keen spawns: in a world with a Megarocket parked on its
 // map, arriving (or starting fresh) puts him right beside it.
-struct CK_object;
 void KW_PlaceMapKeenAtShip(struct CK_object *mapKeen);
 
 // ---- Saved games ----

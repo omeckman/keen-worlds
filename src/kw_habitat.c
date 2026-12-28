@@ -113,6 +113,7 @@ typedef enum KW_Face
 	KW_FACE_NONE, // a card of text only (e.g. the outpost's shelves)
 } KW_Face;
 
+struct KW_Resident;
 static bool KW_OutpostOpen(void);
 static bool KW_SpotIsHome(void);
 static bool KW_LindseyVisits(void);
