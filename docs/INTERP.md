@@ -1,5 +1,13 @@
 # Display-rate interpolation: how it is driven
 
+> **In Keen Worlds.** This page comes from the Omnispeak fork the code was taken from
+> (keen456-omnispeak-fork); numbers such as #103 are that project's. Its web and Android versions,
+> `tools/vanilla-guard.sh` and the reference traces are not part of Keen Worlds. Differences here:
+> the `enhanced` profile and `subpixel` smoothing are on by default; `BlitSprite` also draws clipped
+> and upside-down sprites; levels that wrap around keep their history (`RFI_ShiftHistory`); and
+> full-screen pictures shown during play are not surrounded by the level (`RFI_WideSceneEnd`,
+> `RFI_WideSceneResume`).
+
 Status notes for keen456-decomp #74 ("Decouple presentation from simulation").
 The code is `src/rf_interp.c`, hooked from `RF_Refresh` in `src/id_rf.c`.
 It is the presentation-only fix `interpolation` (`src/ck_fix.h`), on in profile `enhanced`.

@@ -1,5 +1,11 @@
 # Screen filters, pixels and aspect (#101)
 
+> **In Keen Worlds.** This page comes from the Omnispeak fork the code was taken from
+> (keen456-omnispeak-fork); numbers such as #103 are that project's. Its web and Android versions,
+> `tools/vanilla-guard.sh` and the reference traces are not part of Keen Worlds. Differences here:
+> the `enhanced` profile and the `16:9` aspect are the defaults, zoom starts at 0, and Foray in the
+> Forest stays 320 wide without zoom, because it has a camera of its own.
+
 Ported from the old DOSBox-X web shell. Available in the `sdl2`, `sdl2sw` and `sdl2gl`
 builds (native and WebAssembly), with smoothing on or off.
 
@@ -58,7 +64,8 @@ How it works:
   band and the view jumped 54 px into the border for about 19 sim frames (reported on K5 level 1).
 - Animated tiles outside RF's 21x14 port take their frame from the animation timer
   (`RF_DisplayTileAt`), so the sides animate too.
-- The scorebox sits in the top-left corner of the wide view.
+- The scorebox sits in the top-left corner of the wide view. The 320-wide screen then has none
+  (`rf_scoreBoxMoved` in id_rf.c), so the status window laid over the middle has no hole.
 - Anything drawn straight onto the 320-wide screen during play (pause and other dialogs, the
   Enter-key status window, palette fades, and every frame when smoothing is off) goes through
   `RFI_PresentWideStill`: the wide frame is composed on the vanilla 2-px grid and the vanilla
@@ -69,7 +76,7 @@ How it works:
 - Needs the `widescreen` fix (on in the `enhanced` profile; `/FIX widescreen` otherwise; the
   web launcher adds it for the widescreen modes). It affects the simulation: actors wake up and
   keep acting across the whole visible view, not only the centre 320 px (see
-  [ACTORS.md](ACTORS.md) §3.1). Like every sim fix it is forced off in demo playback and
+  `CK_ViewTilesX`). Like every sim fix it is forced off in demo playback and
   recording and with `/DUMPFILE`, so those show the 320-wide view.
 - Filters lay their scanlines and mask out on the wider game grid the same way.
 
@@ -100,7 +107,7 @@ down into the same window: 320x200 -> 400x250 -> 480x300, 16:10 384 -> 480 -> 57
   status window and fades drawn on the 320x200 screen are laid over the camera window inside the
   zoomed view (`RFI_PresentWideStill`), at the zoomed scale. Menus and text screens stay 320x200.
 - Needs the `zoom` fix (sim, on in `enhanced`; the web launcher always adds `/FIX zoom`): actors
-  wake and act across the whole visible view, vertically too (ACTORS.md §3.1). Forced off in
+  wake and act across the whole visible view, vertically too. Forced off in
   demos and `/DUMPFILE`, so those show the normal view and their traces are unchanged. In the
   `vanilla` profile Z only shows "ZOOM: ENHANCED PROFILE ONLY".
 

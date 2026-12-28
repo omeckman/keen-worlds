@@ -71,6 +71,9 @@ All of them: [phosphorrelay.grinoir.com/tags/keen-worlds](https://phosphorrelay.
 - **A beginning and an end of its own.** A new title picture, a story read
   aloud, and an ending for when every world is saved: a last story, Keen on
   the beach, and his boasting at the inn's bar.
+- **Smooth scrolling and widescreen.** The picture moves at your display's
+  full rate and shows more of each level to the left and right. The game
+  itself runs at its original speed. See [The picture](#the-picture).
 - **A guide in the game.** Press F1 to read what is new and how to play.
 - **Credit where it is due.** Every world names its makers when Keen first
   lands there.
@@ -168,6 +171,13 @@ after adding a game.
 | Esc | menu: save, load, sound, keys |
 | F1 | the guide |
 | F11 | full screen |
+| Z | zoom out: off, one step, two steps |
+| V | screen filter: off, scanlines, CRT, curved, RGB, soft |
+| B | brightness of the screen filter |
+| C | how far Keen may move before the camera follows |
+| F12 | how smoothly the picture scrolls, until the game is closed (see below) |
+
+Z, V, B and C do nothing while you use that key to control Keen.
 
 Voices and their volume are under **Configure → Options → Voices**, independent
 of music and effects. Select voice volume to cycle through 0–100% in 10% steps.
@@ -193,6 +203,25 @@ Up boards the ship; jump, pogo and fire keep their gameplay actions.
 Escape resumes play. End Game returns to the title; its high-score table
 is shared across worlds and does not load an episode demo. Return to Cabin
 leaves the Galaxy arcade remake or wakes Keen from a dream.
+
+### The picture
+
+These settings are under **Configure → Options** and are remembered.
+
+| Setting | At first | Choices |
+|---|---|---|
+| Smoothing | subpixel | *subpixel* and *pixel* scroll smoothly; *grid* moves in the original's 2-pixel steps; *off* is the original picture rate |
+| Camera smoothing | off | evens out the camera's own small jumps; the view then lags a little |
+| Aspect | 16:9 | 16:10, 16:9 or *fit* (the window's shape) show more of the level; 4:3 is the original view |
+| Filter, Pixels | off, crisp | the look of an old monitor, softer pixels |
+| Modern controls | off | the pogo key alone makes the high pogo jump: tap it to stay on the stick, hold it to get off again when you let go |
+
+In widescreen or zoomed out, creatures wake up when they come into the larger
+view, so a level can play a little differently from the original. Start with
+`/PROFILE vanilla` for the original view and behaviour.
+
+Menus, stories, title pictures and Foray in the Forest keep the 4:3 picture.
+Demos also play in 4:3, exactly as recorded.
 
 ### The ship's arcade
 
@@ -269,6 +298,8 @@ README, with all its command-line options.
 - **Every fan game is its authors' work**, as listed above. Keen Worlds does
   not include them; each world names its makers in the game.
 - **Omnispeak** is by David Gow and contributors; see `AUTHORS`.
+- **Smooth scrolling, widescreen, zoom and the screen filters** come from
+  awkto's Omnispeak fork, keen456-omnispeak-fork.
 - **Keen Worlds** was linked together by GriNoir.
 
 The program is free software under the **GNU General Public License,
