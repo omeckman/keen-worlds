@@ -119,11 +119,16 @@ bool STR_AddEntry(STR_Table *tabl, const char *str, void *value)
 		{
 			CK_Cross_LogMessage(CK_LOG_MSG_WARNING, "STR_AddEntry(\"%s\", %p): Overwriting an entry (\"%s\", %p)! This is probably a memory leak!\n", str, value, tabl->arr[i].str, tabl->arr[i].ptr);
 		}
+		else
+		{
+			// KEEN WORLDS: only a new name takes up a slot. Every world switch
+			// registers some names again, which used to count towards the limit.
+			tabl->numElements++;
+		}
 #endif
 		tabl->arr[i].str = str;
 		tabl->arr[i].ptr = value;
 #ifdef CK_DEBUG
-		tabl->numElements++;
 		if (tabl->numElements == tabl->size)
 		{
 			Quit("Tried to over-fill a hashtable!");
