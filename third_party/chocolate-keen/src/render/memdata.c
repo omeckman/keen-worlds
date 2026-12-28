@@ -148,6 +148,7 @@
     uint8_t sound_limiter, *sndPriorities;
     int engine_currSoundLocation;
     int16_t engine_currSoundPlaying;
+    bool engine_sndDeviceOpen;
 
     // The 16 EGA colors used when graphics mode 0x0D is set
     uint32_t engine_egaSDLColorTable[16];

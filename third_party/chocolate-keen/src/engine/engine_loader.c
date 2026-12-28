@@ -330,11 +330,8 @@ void CVort_engine_loadKeen(gameversion_T gameVer) {
     // Future enhancement: support more output formats and adapt chunk size to
     // the actual opened device format/rate (e.g., from queried audio spec).
     if (!engine_arguments.disableSoundSystem) {
-        if (SDL_InitSubSystem(SDL_INIT_AUDIO) < 0) {
-            CVort_engine_cross_logMessage(CVORT_LOG_MSG_ERROR, "Couldn't initialize audio subsystem: %s\n", SDL_GetError());
-            CVort_engine_shutdownSDL();
-            exit(1);
-        }
+        // Keen Worlds: a machine without an audio device plays on in silence.
+        // disableSoundSystem stays as it is, because it is saved as a setting.
         SDL_AudioSpec audioFormat;
         audioFormat.freq = engine_arguments.sndSampleRate;
         audioFormat.format = AUDIO_S16SYS;
@@ -342,11 +339,9 @@ void CVort_engine_loadKeen(gameversion_T gameVer) {
         audioFormat.samples = 1024;
         audioFormat.callback = &CVort_engine_sndCallback;
         audioFormat.userdata = NULL;
-        if (SDL_OpenAudio(&audioFormat, NULL) < 0) {
-            CVort_engine_cross_logMessage(CVORT_LOG_MSG_ERROR, "Couldn't open audio device: %s\n", SDL_GetError());
-            CVort_engine_shutdownSDL();
-            exit(1);
-        }
+        engine_sndDeviceOpen = SDL_InitSubSystem(SDL_INIT_AUDIO) >= 0 && SDL_OpenAudio(&audioFormat, NULL) >= 0;
+        if (!engine_sndDeviceOpen)
+            CVort_engine_cross_logMessage(CVORT_LOG_MSG_WARNING, "Couldn't open audio device, playing without sound: %s\n", SDL_GetError());
     }
 
 #ifdef CHOCOLATE_KEEN_CONFIG_DEBUG

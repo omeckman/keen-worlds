@@ -15,6 +15,7 @@ Local integration changes:
 - The build uses SDL2 software rendering and all three episodes.
 - Arcade exit goes straight back to the cabin without the DOS order/info
   screen. The native player's graphics fade out before shutdown.
+- Without an audio device the games run silently instead of refusing to start.
 
 Keen Worlds launches the native companion with an argument vector, suspends
 its own simulation, and restores the cabin when the child exits. The runtime

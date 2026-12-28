@@ -12,7 +12,7 @@
 #include "episodes/episode3.h"
 
 void CVort_engine_loadSounds(void) {
-    if (engine_arguments.disableSoundSystem) {
+    if (engine_arguments.disableSoundSystem || !engine_sndDeviceOpen) {
         return;
     }
     // For Keen 2 and 3, the sounds are stored in the EXE,
@@ -133,7 +133,7 @@ void CVort_engine_sndCallback(void *unused, uint8_t *stream, int len) {
 }
 
 void CVort_engine_setCurSound(uint16_t sound) {
-    if (engine_arguments.disableSoundSystem)
+    if (engine_arguments.disableSoundSystem || !engine_sndDeviceOpen)
         return;
     // Keen counts the sounds from 1, probably so the first 16 bytes of
     // the header are skipped. Since we have already taken care of that...
@@ -149,21 +149,21 @@ void CVort_engine_setCurSound(uint16_t sound) {
 }
 
 void CVort_engine_saveCurSound(void) {
-    if (engine_arguments.disableSoundSystem)
+    if (engine_arguments.disableSoundSystem || !engine_sndDeviceOpen)
         return;
     if (!g_game.sound_disabled && (SDL_GetAudioStatus() == SDL_AUDIO_PLAYING))
         SDL_PauseAudio(1);
 }
 
 void CVort_engine_restoreCurSound(void) {
-    if (engine_arguments.disableSoundSystem)
+    if (engine_arguments.disableSoundSystem || !engine_sndDeviceOpen)
         return;
     if (!g_game.sound_disabled && (SDL_GetAudioStatus() == SDL_AUDIO_PAUSED))
         SDL_PauseAudio(0);
 }
 
 void CVort_engine_finishCurSound(void) {
-    if (engine_arguments.disableSoundSystem)
+    if (engine_arguments.disableSoundSystem || !engine_sndDeviceOpen)
         return;
     if (!g_game.sound_disabled)
         while (engine_currSoundPlaying >= 0) {

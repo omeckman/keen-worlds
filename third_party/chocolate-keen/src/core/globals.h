@@ -508,6 +508,8 @@ typedef struct {
     extern uint8_t sound_limiter, *sndPriorities;
     extern int engine_currSoundLocation;
     extern int16_t engine_currSoundPlaying;
+    // Keen Worlds: false when there is no audio device; the game is then silent.
+    extern bool engine_sndDeviceOpen;
 
     extern uint8_t engine_lastScanCode;
     extern uint32_t engine_lastKeyTime;
