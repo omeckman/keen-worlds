@@ -5,18 +5,52 @@
 **Keen 4, 5 and 6 and the best Commander Keen fan games, joined into one galaxy
 that Keen travels in his own ship.**
 
+## New in this branch
+
+This is **`omnifork`**, a branch of
+[GriNoir's Keen Worlds](https://github.com/grinoir/keen-worlds). It is the
+whole of Keen Worlds 0.9.6 beta with a smoother, wider picture and a script
+that fetches the free games.
+
+| Before: 4:3 | Now: 16:9, more of the level |
+|---|---|
+| <img src="doc/images/picture-4x3.png" alt="A Keen 4 level in the original 4:3 view" width="330"> | <img src="doc/images/picture-16x9.png" alt="The same place in 16:9, with more of the level in view" width="441"> |
+
+| Zoomed out (key Z) | CRT filter (key V) |
+|---|---|
+| <img src="doc/images/picture-zoom.png" alt="The same level zoomed out two steps" width="385"> | <img src="doc/images/picture-crt.jpg" alt="The same level with the CRT filter" width="385"> |
+
+| New | What it does | How to use it |
+|---|---|---|
+| **Smooth scrolling** | The picture moves at your display's full rate instead of 35 times a second. The game keeps its original speed. | on from the start; F12 changes it |
+| **Widescreen** | Shows more of the level to the left and right. | on from the start; Options → Aspect |
+| **Zoom** | Shows more of the level all around, in two steps. | Z |
+| **Screen filters** | Scanlines, CRT, curved, RGB or soft, in five brightness steps. | V, brightness with B |
+| **Calmer camera** | Keen may move further before the camera follows. | C |
+| **Modern controls** | The pogo key alone makes the high pogo jump. | Options → Modern controls |
+| **Smooth Keen 1, 2 and 3** | The games in the ship's arcade move smoothly too. | on from the start |
+| **All free games at once** | `GetGames` downloads Keen 1 and 4, Keen Dreams and the fan games and puts them in place. | [Getting started](#getting-started) |
+
+Fixed: Keen 1, 2 and 3 also start on a computer without a sound device.
+
+To play with the original view and behaviour, start with `/PROFILE vanilla`.
+More on the settings is under [The picture](#the-picture), and
+[every change is listed here](https://github.com/omeckman/keen-worlds/compare/main...omnifork).
+
+**[⬇ Download this version](../../releases/latest)** for Windows or Linux.
+It contains no games: start `GetGames` first, then Keen Worlds.
+
+## What Keen Worlds is
+
 Keen Worlds is built on [Omnispeak](https://github.com/sulix/omnispeak), the
 open-source rebuild of the *Goodbye Galaxy* engine. Instead of starting one
 episode, you start inside the Bean-with-Bacon Megarocket, walk to the flight
 console and choose where to land: Gnosticus IV, the Shikadi armada, Fribbulus
 Xax, or the worlds the Keen community has made since.
 
-> **Keen Worlds 0.9.3 beta.** Every world can be played from landing to ending, but few
+> **Keen Worlds 0.9.6 beta.** Every world can be played from landing to ending, but few
 > people have done it yet. Things may still be wrong; finding them is the point.
 > See [Reporting a problem](#reporting-a-problem).
-
-**[⬇ Download the latest version](../../releases/latest)** for Windows or
-Linux. Keen 4 is included, so it plays straight away.
 
 <table><tr><td>
 
@@ -71,9 +105,6 @@ All of them: [phosphorrelay.grinoir.com/tags/keen-worlds](https://phosphorrelay.
 - **A beginning and an end of its own.** A new title picture, a story read
   aloud, and an ending for when every world is saved: a last story, Keen on
   the beach, and his boasting at the inn's bar.
-- **Smooth scrolling and widescreen.** The picture moves at your display's
-  full rate and shows more of each level to the left and right. The game
-  itself runs at its original speed. See [The picture](#the-picture).
 - **A guide in the game.** Press F1 to read what is new and how to play.
 - **Credit where it is due.** Every world names its makers when Keen first
   lands there.
@@ -84,19 +115,26 @@ All of them: [phosphorrelay.grinoir.com/tags/keen-worlds](https://phosphorrelay.
 
 1. Download the archive for your system from
    [Releases](../../releases/latest) and unpack it anywhere.
-2. Start it:
+2. Fetch the free games (about 85 MB):
+   - **Windows:** double-click `GetGames.cmd`; there is nothing to install
+   - **Linux:** run `./get-games.sh` (needs Python 3, and `7z` for two
+     epilogues)
+3. Start it:
    - **Windows:** double-click `KeenWorlds.cmd`
-   - **Linux:** run `./keenworlds.sh` (needs SDL2: the package is called
-     `libsdl2-2.0-0`, `sdl2` or `SDL2`)
-3. After the title and the story, choose **New Game**. You start inside the
+   - **Linux:** run `./keenworlds.sh` (needs SDL2, ALSA and libieee1284; on
+     Debian and Ubuntu the packages for the first and last are
+     `libsdl2-2.0-0` and `libieee1284-3`)
+4. After the title and the story, choose **New Game**. You start inside the
    Megarocket: walk to the flight console and push **up** to choose a world.
 
 ### What is included
 
-The download contains Keen Worlds and **Commander Keen 4: Secret of the
-Oracle**, the shareware episode. id Software and Apogee let anyone pass it on
-for free. It is in the folder `keen4-shareware`, whole and unchanged, with its
-terms in `VENDOR.DOC`.
+The download contains Keen Worlds and no games. `GetGames` fetches the free
+ones from their own places on the Internet: **Commander Keen 4: Secret of the
+Oracle** and Keen 1, the shareware episodes, which id Software and Apogee let
+anyone pass on for free, Keen Dreams and the fan games. It never overwrites a
+file and does not run any game it downloads, so you can start it again at any
+time. What is still missing is listed at the end.
 
 ### Adding Keen 5 and 6
 
@@ -136,22 +174,16 @@ Worlds.
 | `mods/suburb` | Earth | *Suburb Shenanigans* v1.2, by Bubbatom, Levellass and K1n9_Duk3 | Keen 5 |
 | `mods/fitf` | Gnosticus Pi | *Foray in the Forest* v2.0, by Nisaba and K1n9_Duk3 | Keen 5 |
 
-**All at once:** the downloads built by this repository's CI (the "Windows Build"
-and "Linux Build" artifacts, and releases made from a `v*` tag) contain the
-programs and no games. Start `GetGames.cmd` (Windows, nothing to install) or
-`get-games.sh` (Linux) in them, then `KeenWorlds.cmd` or `keenworlds.sh`.
-In a checkout of this repository,
+**All at once:** `GetGames` does this for you, see
+[Getting started](#getting-started). Five fan games also need your own Keen 5
+program: copy `KEEN5E.EXE` (version 1.4) next to the Keen Worlds program and
+start `GetGames` again. In a checkout of this repository,
 
 ```sh
 python3 kwtools/kw_fetch_games.py FOLDER
 ```
 
-downloads every free game (Keen 1 and 4, Keen Dreams and the fan games, about
-85 MB) and puts it where it belongs in the Keen Worlds folder `FOLDER`. It
-never overwrites a file and does not run anything it downloads. Keen 2, 3, 5
-and 6 are sold, so those files you copy yourself. Five fan games also need
-your own Keen 5 program: add `--keen5-exe KEEN5E.EXE`. Two epilogues need the
-program `7z`. What is missing is listed at the end.
+does the same for the Keen Worlds folder `FOLDER`.
 
 Where to find them one by one:
 
@@ -288,7 +320,7 @@ Please [open an issue](../../issues) and say:
 
 - which world and level you were in, and what you did just before;
 - what happened, and what you expected;
-- the version, from `VERSION.txt`.
+- the version, from the start of `keenworlds-log.txt`.
 
 Attach `keenworlds-log.txt` from the game folder (copy it before starting the
 game again; each start writes a new one), a saved game from just before the
@@ -314,12 +346,14 @@ README, with all its command-line options.
 ## Credits and license
 
 - **Commander Keen** is by id Software. Keen 4's shareware episode is
-  published by Apogee and included under the terms in its `VENDOR.DOC`.
+  published by Apogee and may be passed on under the terms in its
+  `VENDOR.DOC`.
 - **Every fan game is its authors' work**, as listed above. Keen Worlds does
   not include them; each world names its makers in the game.
 - **Omnispeak** is by David Gow and contributors; see `AUTHORS`.
 - **Smooth scrolling, widescreen, zoom and the screen filters** come from
-  awkto's Omnispeak fork, keen456-omnispeak-fork.
+  awkto's Omnispeak fork,
+  [keen456-omnispeak-fork](https://github.com/awkto/keen456-omnispeak-fork).
 - **Smooth motion in Keen 1, 2 and 3** follows the idea of
   [Megarocket](https://github.com/CrossplayGaming/megarocket) by
   CrossplayGaming.
